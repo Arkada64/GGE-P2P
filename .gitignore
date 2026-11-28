@@ -6,6 +6,7 @@ ggxnet.exe
 # Runtime artefacts
 steam_appid.txt
 players.txt
+tunnel.log
 *.xml.orig
 
 # Valve's redistributable. Add your own copy to native/ - see native/README.md
