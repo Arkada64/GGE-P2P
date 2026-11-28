@@ -1,6 +1,6 @@
 //! GGXNet - GasGuzzlers Extreme: Steam P2P tunnel + dedicated-server settings panel.
 //!
-//!   ggxnet panel  [--root DIR] [--port 8099]   open the settings panel
+//!   ggxnet launch                             open the server's own launcher and host
 //!   ggxnet host   [--steam|--loopback] [--server-port 3555] [--announce ip:port]
 //!   ggxnet reach  [--server-port 3555]        can the internet dial this machine?
 //!   ggxnet presence [--set ip:port | --clear] what the Steam Join Game button dials
@@ -11,8 +11,8 @@
 //!   ggxnet steamid                             check Steam and print your ID
 
 mod joinlink;
+mod launcher;
 mod netcfg;
-mod panel;
 mod reach;
 mod steam;
 mod tunnel;
@@ -39,11 +39,12 @@ fn main() {
         wait_at_end = true;
     }
 
-    let cmd = args.first().cloned().unwrap_or_else(|| "panel".into());
+    // A pipe or a script with no arguments gets help, not a launched game server.
+    let cmd = args.first().cloned().unwrap_or_else(|| "help".into());
 
     // Only these actually read or write the install. Everything else (the joiner
     // agent, discovery, install/uninstall) must work from any folder.
-    const NEEDS_ROOT: &[&str] = &["panel", "host", "vars", "verify", "pad"];
+    const NEEDS_ROOT: &[&str] = &["launch", "panel", "host", "vars", "verify", "pad"];
     // Joining and the agent still have to find the appid, so they need the install too
     // unless they are handed a raw UDP endpoint.
     let needs_steam = (cmd == "join" || cmd == "agent")
@@ -114,14 +115,7 @@ fn main() {
                 }
             }
         },
-        "panel" => {
-            let port: u16 = flag(&args, "--port").and_then(|v| v.parse().ok()).unwrap_or(8099);
-            panel::prepare(&root);
-            if !has(&args, "--no-open") {
-                panel::open_browser(&format!("http://127.0.0.1:{port}/"));
-            }
-            panel::serve(root.clone(), port)
-        }
+        "launch" | "panel" => launcher::serve(&root),
         "host" => run_host(&root, &args),
         "join" => run_join(&root, &args),
         "agent" => run_agent(&root, &args),
@@ -199,10 +193,19 @@ fn main() {
         "vars" => {
             println!("settings file: {}", netcfg::config_path(&root).display());
             println!("template:      {}", netcfg::template_path(&root).display());
+            println!("edit these in the game's launcher: ggxnet launch");
             for g in netcfg::GROUPS {
-                println!("\n== {} ==", g.title);
+                println!("\n== {} ==\n{}", g.title, g.blurb);
                 for f in g.fields {
-                    println!("  {:<34} {}", f.name, f.label);
+                    println!(
+                        "  {:<32} {:<7} {}",
+                        f.name,
+                        netcfg::kind_note(f.kind),
+                        f.label
+                    );
+                    if !f.help.is_empty() {
+                        println!("      {}", f.help);
+                    }
                 }
             }
             Ok(())
@@ -241,7 +244,8 @@ fn main() {
         "pack" => cmd_pack(),
         "--help" | "-h" | "help" => {
             println!("ggxnet                                   no arguments: the double-click menu");
-            println!("  panel [--port 8099] | host              settings panel / host-side tunnel");
+            println!("  launch                                 the game's server launcher + tunnel");
+            println!("  host [--server-port 3555]               host-side tunnel only");
             println!("  join --auto | join --peer <steamid64>  join as a client");
             println!("  agent --install [--start] | --uninstall");
             println!("  root [DIR] | pack | vars | verify | pad | selftest | steamid | friends");
@@ -305,7 +309,7 @@ fn menu() -> Option<Vec<String>> {
     loop {
         let choice = read_line("\nChoice [1]: ")?;
         match choice.trim() {
-            "" | "1" => return Some(vec!["panel".into()]),
+            "" | "1" => return Some(vec!["launch".into()]),
             "2" => return Some(vec!["join".into(), "--auto".into()]),
             "3" => {
                 return Some(vec!["agent".into(), "--install".into(), "--start".into()])

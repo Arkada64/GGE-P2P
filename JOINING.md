@@ -14,8 +14,8 @@ ports, install Rust, or edit any game files.
 
 ## Most of the time: nothing at all
 
-If the host tells you their panel shows a public address under **Friends join with**,
-there is nothing to install and nothing to run:
+If the host tells you their window prints an invite address, there is nothing to install
+and nothing to run:
 
 1. Your friend hosts, and their game appears in your Steam friends list.
 2. Click **Join Game** next to their name.
@@ -28,14 +28,14 @@ the host's address on the command line; running, the game's own join handler pic
 address up from Steam.
 
 If Steam ever answers the click with *"app id specified by server is invalid"*, its own
-server browser refused the hand-off before the game was told anything. The host's panel
-shows the address under **Friends join with**; the game's console accepts it directly:
+server browser refused the hand-off before the game was told anything. The host's window
+prints that address; the game's console accepts it directly:
 open the console (`` ` ``) and type `connect <address>` — for example
 `connect 203.0.113.7:3555`. That path skips Steam entirely.
 
 ## Otherwise: the agent
 
-The host's panel says so plainly when their router would not open a port — usually an
+The host's window says so plainly when their router would not open a port — usually an
 ISP that puts them behind a NAT they do not control. Then the agent bridges the same
 click over Steam instead:
 
@@ -83,7 +83,7 @@ closing it drops your connection.
 |---|---|
 | `could not find the game folder` | The folder is not inside your game install, or you moved it away from `Bin64`. Move it back, or run from a command prompt with `ggxnet.exe join --peer <id> --root "C:\path\to\GasGuzzlersExtreme"`. |
 | `Steam init failed` / `not logged on` | Steam is not running, or it is running as a different Windows user. Start Steam, sign in, try again. |
-| `DLC required` in game | The host is using DLC content you do not own. Ask them to switch off **Full Metal Frenzy content** / **Full Metal Zombie content** in their panel. |
+| `DLC required` in game | The host is using DLC content you do not own. Ask them to host without that content. |
 | Kicked immediately, or `WRONG_VERSION` | Your game build differs from the host's. Verify files in Steam, or match their beta branch setting. |
 | `no Steam friend is hosting` | Enter was pressed but nobody on your friends list is in the game. Get the host's SteamID64 and paste it instead, or have them start the tunnel first. |
 | `several friends are in game` | More than one is hosting. Rerun and paste the SteamID64 of the one you want. |

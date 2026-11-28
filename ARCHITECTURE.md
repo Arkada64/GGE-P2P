@@ -177,9 +177,10 @@ unchanged, and identical on every player's install.
   (or disassembly work) before the in-game browser could work without the tunnel.
 * **In-game menu code.** Scenes, controls and layout are compiled C++ in
   `GasGuzzlersPlugin.plugin`. There is no data-driven menu definition to edit, so the
-  settings UI is a companion panel rather than a new in-game screen.
+  settings UI is the game's own launcher, opened by this tool, rather than a new in-game
+  screen.
 * **DLC gating.** `CGameScene::CreateGame - DLC(s) missing` and
-  `DoNotUseFMFDLC` / `DoNotUseFMZDLC` exist; the panel does not attempt to bypass
+  `DoNotUseFMFDLC` / `DoNotUseFMZDLC` exist; this tool does not attempt to bypass
   ownership checks.
 * **Version handshake.** `MULTIPLAYER_WRONG_VERSION` means every player must run the
   same build.

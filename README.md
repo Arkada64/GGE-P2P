@@ -1,9 +1,9 @@
 # GGXNet
 
-Steam multiplayer for **GasGuzzlers Extreme** (app id 243800): a dedicated server with a
-settings panel, and friends joining by clicking **Join Game** in Steam — no port
-forwarding, no master server (the original one has been dead for years), no IP addresses
-to type.
+Steam multiplayer for **GasGuzzlers Extreme** (app id 243800): the game's own dedicated
+server, configured in the game's own launcher, with friends joining by clicking **Join
+Game** in Steam — no port forwarding, no master server (the original one has been dead for
+years), no IP addresses to type.
 
 > ## Experimental
 >
@@ -32,9 +32,9 @@ no runtime and no Rust, and it does not have to live inside the game folder.
 3. **Host: pick 1.** The first run asks for your game folder
    (`...\steamapps\common\GasGuzzlersExtreme`, the one containing `Bin64`) and remembers it
    in `root.txt`, so it never asks again — it offers the folder it found, so Enter is
-   enough. Change it later with `ggxnet.exe root --ask`. The settings panel then opens at
-   `http://127.0.0.1:8099/`. Set your rules, press **Go live**, start GasGuzzlers and pick
-   **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
+   enough. Change it later with `ggxnet.exe root --ask`. The game's own **Dedicated Server
+   Launcher** then opens: set your rules there, press **Start**, and leave the tool's
+   window open. Start GasGuzzlers and pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
 4. **Invite.** Leave the game open: the invite is published while GasGuzzlers is running
    and withdrawn when you close it, so Steam's Play button keeps working in between.
 5. **Friends** pick **2) Join a friend's game** in their own copy, or click **Join Game**
@@ -59,8 +59,8 @@ dedicated server. Three existing mechanisms are combined instead:
 1. **The dedicated server that ships with the game.** `GGDedicatedServer.exe` is the real
    thing, started with its real config
    (`%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml`). Every
-   rule in the panel is one variable of that file — no game data is patched, so a server
-   started by this tool is byte-for-byte a stock server.
+   rule the launcher writes is one variable of that file — no game data is patched, so a
+   server started this way is byte-for-byte a stock server.
 2. **The Steam `connect` value.** A host's Steam presence string is what a friend's Steam
    client hands to the game when they press **Join Game**. The game's own hosting code
    builds `+connect %u:%u` (a packed IPv4 and a port), its code path for that string runs
@@ -100,27 +100,26 @@ multiplayer.
 * The game installed. The first run asks for the folder, or pass it once with
   `ggxnet.exe root "C:\path\to\GasGuzzlersExtreme"` — it is remembered next to the exe.
 * Rust only if you want to rebuild. A prebuilt `ggxnet.exe` is included.
-* Any DLC content the server uses must be owned by **every** player, not just the host
-  (the two panel switches host vanilla content instead).
+* Any DLC content the server uses must be owned by **every** player, not just the host.
 
 ## Hosting
 
-1. Run `ggxnet.exe` and pick **1) Host a game** (or run `ggxnet.exe panel`). The settings
-   page opens at `http://127.0.0.1:8099/`.
-2. Set your rules, and switch off **Full Metal Frenzy / Zombie content** if anyone
-   joining does not own those DLCs. The switches map onto the server's own
-   `DoNotUseFMFDLC` / `DoNotUseFMZDLC` variables.
-3. Press **Go live**. The panel opens the port and shows the address it published, or
-   says why it could not. Then start the game: **Multiplayer → CONNECT TO IP →
-   `127.0.0.1`**. The invite goes live when the game appears and is withdrawn when you
-   close it, so Steam's Play button keeps working in between.
+1. Run `ggxnet.exe` and pick **1) Host a game** (or `ggxnet.exe launch`). The game's own
+   **Gas Guzzlers Dedicated Server Launcher** opens — server name, password, laps, port,
+   master-server registration, the same screen the game ships.
+2. Set the rules there and press **Start**. Leave the tool's window open: it notices the
+   server, finds the port it actually bound, opens it on the router, prints the invite
+   address and keeps the Steam tunnel up.
+3. Start GasGuzzlers and pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**. The invite
+   goes live while the game runs; close the server or the launcher and the tool closes the
+   tunnel and withdraws the invite.
 
 ## Joining
 
-If the host's panel shows a public address under **Friends join with**, do nothing: click
-**Join Game** next to their name in Steam and the game opens connected.
+If the host's window prints an invite address, do nothing: click **Join Game** next to
+their name in Steam and the game opens connected.
 
-Only when the host's panel says it could not open a port do you need the agent: pick
+Only when the host's window says it could not open a port do you need the agent: pick
 **3) Set up the joiner agent** in `ggxnet.exe` once — a per-user autostart entry, no admin
 rights, running from that moment. It binds `127.0.0.1:3555` and idles, asking Steam who is
 hosting only when the game sends its first packet. **CONNECT TO IP → `127.0.0.1`** works
@@ -166,11 +165,11 @@ Known limits, stated plainly:
 
 * `ggxnet verify`: the in-memory relay, **two separate processes over real UDP sockets**
   with two simulated clients, and Steam init + P2P send — all pass.
-* The real game connecting to the server the panel starts, reaching the lobby.
+* The real game connecting to the dedicated server, reaching the lobby.
 * **Players joining each other's games through this tool, in races.**
 * The game publishes its own Steam lobby: a host sees *Invite to Game*, a second account
   sees *Join Game*.
-* Panel launch, config save/restart, and the invite string parse (`+connect` packed
+* Launcher launch and port discovery, and the invite string parse (`+connect` packed
   address, proven in the binaries).
 * The controller shim loading, forwarding real XInput pads, and serving a HID pad on the
   slot the game reads.
@@ -187,7 +186,7 @@ Known limits, stated plainly:
 ```
 ggxnet                                                  no arguments: the menu
 ggxnet root    [DIR] [--ask]                            remember/print/ask the game folder
-ggxnet panel   [--root DIR] [--port 8099] [--no-open]   settings panel
+ggxnet launch                                           the game's launcher + tunnel
 ggxnet verify                                           prove everything testable alone
 ggxnet host    [--server-port 3555]                     host-side tunnel
 ggxnet join    --peer <steamid64> [--local-port 3555]   join-side tunnel
@@ -215,7 +214,7 @@ src/            the tool (no external crates; cargo build --release --offline)
 src/lib.rs      the controller shim, built as xinput9_1_0.dll
 src/hidpad.rs   HID gamepad decoding for the shim
 native/         place Valve's steam_api64.dll here (not committed - see native/README.md)
-tools/          analysis and maintenance scripts (PE dumper, panel driver, repo metadata)
+tools/          analysis and maintenance scripts (PE dumper, repo metadata)
 ggxnet.exe      the prebuilt tool; double-click for the menu
 ```
 
@@ -239,4 +238,4 @@ it loaded: `flat (modern SDK)` or `vtable (2013 SDK)`.
 
 `Bin64/steam_appid.txt` must exist when `GGDedicatedServer.exe` is not launched by Steam:
 without it the server's Steam context never initialises and it shuts itself down after a
-couple of minutes. The panel writes that file for you.
+couple of minutes. The tool writes that file for you.

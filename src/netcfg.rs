@@ -1,8 +1,7 @@
-//! Reading and writing the dedicated server config (`Bin64/GGDedicatedServer.xml`).
+//! Reading the dedicated server config (`GGDedicatedServer.xml`).
 //!
-//! The game keeps every server rule in the `Network` VarSet of that file, so the
-//! panel is really just a typed editor for this block. Everything outside the block
-//! (rendering, engine, user settings, comments, ordering) is preserved byte for byte.
+//! Rules are set in the game's own launcher; this module only reads them back, to list
+//! them (`ggxnet vars`) and to find the port the server was told to use.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +29,16 @@ pub struct Group {
     pub title: &'static str,
     pub blurb: &'static str,
     pub fields: &'static [Field],
+}
+
+/// What a rule expects, for the `vars` listing.
+pub fn kind_note(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "text",
+        Kind::Number => "number",
+        Kind::Check | Kind::CheckOff => "on/off",
+        Kind::Choice(_) => "choice",
+    }
 }
 
 const LAPS: &[(&str, &str)] = &[
@@ -130,34 +139,6 @@ pub const GROUPS: &[Group] = &[
             Field { name: "UserBanList", label: "Banned players", kind: Kind::Text, help: "" },
         ],
     },
-];
-
-/// Free-for-all versus team play is *not* one of these: the dedicated server's registered
-/// settings (checked against `GasGuzzlersPlugin`) have no such variable, so it is session
-/// state the in-game "game type" vote toggles. A config file can never set it.
-pub const GAME_TYPE_NOTE: &str =
-    "Team play and free for all are not stored in this file. The server picks one per session \
-     and only the in-game vote changes it, so it has to be voted once after the server starts.";
-
-pub const VOTE_FIELDS: &[Field] = &[
-    Field { name: "VoteFlagKickPlayer", label: "Kick player", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeTrack", label: "Change track", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeRaceType", label: "Change race type", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagRestartTournament", label: "Restart tournament", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeRubberBanding", label: "Change rubber banding", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeRespawn", label: "Change respawn", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeGameplayType", label: "Change gameplay type", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeFriendlyFire", label: "Change friendly fire", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagAddBot", label: "Add bot", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagRemoveBot", label: "Remove bot", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeBotDifficulty", label: "Change bot difficulty", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeLapsCount", label: "Change laps", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeTeamCarPaint", label: "Change team paint", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeTeamVoiceChat", label: "Change voice chat", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagChangeGameType", label: "Change game type", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagRetireRace", label: "Retire race", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagAddAllBots", label: "Fill with bots", kind: Kind::Check, help: "" },
-    Field { name: "VoteFlagRemoveAllBots", label: "Remove all bots", kind: Kind::Check, help: "" },
 ];
 
 /// True if `p` looks like a GasGuzzlers Extreme install.
@@ -305,170 +286,10 @@ fn unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// Rewrite values in place. Unknown vars are untouched; missing ones are appended,
-/// typed like the shipped template rather than always as a string, so the engine's
-/// typed config reader accepts them.
-pub fn write_network_vars(
-    text: &str,
-    updates: &BTreeMap<String, String>,
-    types: &BTreeMap<String, String>,
-) -> String {
-    let Some((start, end)) = network_block(text) else {
-        return text.to_string();
-    };
-    let mut out = String::with_capacity(text.len() + 512);
-    out.push_str(&text[..start]);
-
-    let block = &text[start..end];
-    let mut consumed: Vec<String> = Vec::new();
-    let mut i = 0usize;
-    let mut cursor = 0usize;
-    while let Some(off) = block[i..].find("<Var") {
-        let abs = i + off;
-        let Some(close) = block[abs..].find("/>") else { break };
-        let tag_end = abs + close + 2;
-        let tag = &block[abs..tag_end];
-        if let (Some(n), Some(_t)) = (attr(tag, "name"), attr(tag, "type")) {
-            if let Some(newv) = updates.get(&n) {
-                consumed.push(n.clone());
-                out.push_str(&block[cursor..abs]);
-                out.push_str(&retag(tag, newv));
-                cursor = tag_end;
-            }
-        }
-        i = tag_end;
-    }
-    out.push_str(&block[cursor..]);
-
-    // Append anything that did not exist yet, matching the block's indentation.
-    let missing: Vec<(&String, &String)> =
-        updates.iter().filter(|(k, _)| !consumed.iter().any(|c| c == *k)).collect();
-    if !missing.is_empty() {
-        let indent = line_indent(text, start);
-        let mut extra = String::new();
-        for (k, v) in missing {
-            let ty = types.get(k).map(|s| s.as_str()).unwrap_or("String");
-            extra.push_str(&format!(
-                "{}<Var\r\n{}\tname=\"{}\"\r\n{}\ttype=\"{}\"\r\n{}\tvalue=\"{}\" />\r\n",
-                indent, indent, k, indent, ty, indent, escape(v)
-            ));
-        }
-        out.push_str(&extra);
-    }
-    out.push_str(&text[end..]);
-    out
-}
-
-fn retag(tag: &str, value: &str) -> String {
-    let Some(vpos) = tag.find("value=\"") else {
-        return tag.to_string();
-    };
-    let vstart = vpos + 7;
-    let Some(vend_rel) = tag[vstart..].find('"') else {
-        return tag.to_string();
-    };
-    let vend = vstart + vend_rel;
-    format!("{}{}{}", &tag[..vstart], escape(value), &tag[vend..])
-}
-
-fn line_indent(text: &str, pos: usize) -> String {
-    let line_start = text[..pos].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    text[line_start..pos]
-        .chars()
-        .take_while(|c| *c == '\t' || *c == ' ')
-        .collect()
-}
-
 pub fn read_config(root: &Path) -> Result<(String, Vars), String> {
     let p = config_path(root);
     let text = std::fs::read_to_string(&p)
         .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
     let vars = read_network_vars(&text);
     Ok((text, vars))
-}
-
-/// Where the panel shows the settings it is editing. The path matters: a second
-/// dedicated-server config exists next to the exe and is never read at runtime.
-pub fn config_label(root: &Path) -> String {
-    let p = config_path(root);
-    match p.strip_prefix(std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default()) {
-        Ok(rel) => rel.display().to_string(),
-        Err(_) => p.display().to_string(),
-    }
-}
-
-pub fn save_config(root: &Path, updates: &BTreeMap<String, String>) -> Result<PathBuf, String> {
-    let p = config_path(root);
-    let text = std::fs::read_to_string(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-    let bak = p.with_extension("xml.orig");
-    if !bak.exists() {
-        std::fs::write(&bak, &text).map_err(|e| format!("cannot write backup: {e}"))?;
-    }
-    // The shipped template names every stock rule with its type, which is what a var
-    // missing from the user's file is appended as.
-    let template = std::fs::read_to_string(template_path(root)).unwrap_or_default();
-    let types: BTreeMap<String, String> = read_network_vars(&template)
-        .into_iter()
-        .map(|(name, (ty, _))| (name, ty))
-        .collect();
-    let new = write_network_vars(&text, updates, &types);
-    std::fs::write(&p, new).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
-    Ok(p)
-}
-
-/// The dedicated server writes its HTML console log beside its config; that log names
-/// the file it loaded and any variable it rejected.
-pub fn server_log_path() -> Option<PathBuf> {
-    let mut p = user_config_path()?;
-    p.set_extension("htm");
-    Some(p)
-}
-
-pub fn server_log_label() -> String {
-    server_log_path()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "the dedicated server log".to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DOC: &str = "<Config>\r\n    <VarSet\r\n        name=\"Network\">\r\n        <Var\r\n            name=\"NumberOfLaps\"\r\n            type=\"Int\"\r\n            value=\"5\" />\r\n    </VarSet>\r\n</Config>\r\n";
-
-    #[test]
-    fn rewrites_in_place_and_keeps_the_type() {
-        let mut updates = BTreeMap::new();
-        updates.insert("NumberOfLaps".to_string(), "2".to_string());
-        let out = write_network_vars(DOC, &updates, &BTreeMap::new());
-        assert!(out.contains("value=\"2\""));
-        assert!(out.contains("type=\"Int\""));
-        assert!(out.contains("name=\"Network\""));
-        assert_eq!(out.matches("name=\"NumberOfLaps\"").count(), 1);
-    }
-
-    #[test]
-    fn appended_var_takes_the_template_type() {
-        let mut updates = BTreeMap::new();
-        updates.insert("AIDifficulty".to_string(), "4".to_string());
-        let mut types = BTreeMap::new();
-        types.insert("AIDifficulty".to_string(), "Int".to_string());
-        let out = write_network_vars(DOC, &updates, &types);
-        assert!(out.contains("type=\"Int\""));
-        // Inside the Network block, not after it.
-        assert!(out.find("AIDifficulty").unwrap() < out.find("</VarSet>").unwrap());
-    }
-
-    #[test]
-    fn escaped_values_read_back_unchanged() {
-        let mut updates = BTreeMap::new();
-        updates.insert("ServerName".to_string(), "A & B <x>".to_string());
-        let out = write_network_vars(DOC, &updates, &BTreeMap::new());
-        let vars = read_network_vars(&out);
-        assert_eq!(vars.get("ServerName").map(|(_, v)| v.as_str()), Some("A & B <x>"));
-    }
 }

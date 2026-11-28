@@ -1,0 +1,277 @@
+//! Hosting through the game's own launcher.
+//!
+//! `Bin64\GGDedicatedServerLauncher.exe` is the official place to choose rules: server
+//! name, password, laps, port, master-server registration. It writes the dedicated
+//! server's config and starts `GGDedicatedServer.exe` detached, so this module opens it
+//! and then attaches to whatever server appears - which UDP port that server bound, a
+//! router mapping for it, the invite Steam hands to a friend's Join Game, and the tunnel
+//! that carries joiners. When the server exits, all of that is let go again.
+
+use std::ffi::c_void;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use crate::netcfg;
+use crate::reach;
+use crate::steam::GAME_APPID;
+
+const LAUNCHER: &str = "GGDedicatedServerLauncher.exe";
+const SERVER: &str = "GGDedicatedServer.exe";
+const POLL: Duration = Duration::from_millis(800);
+
+pub fn serve(root: &Path) -> Result<(), String> {
+    let bin = root.join("Bin64");
+    let launcher = bin.join(LAUNCHER);
+    if !launcher.is_file() {
+        return Err(format!("missing {}", launcher.display()));
+    }
+    // Started outside Steam the server has to be told which app it is, or its Steam
+    // context never initialises and it shuts itself down after a couple of minutes.
+    ensure_appid(&bin);
+
+    println!("Opening the GasGuzzlers server launcher.");
+    println!("  Set the rules there and press Start.");
+    println!(
+        "  Leave this window open while you host: it publishes the invite and carries joiners."
+    );
+
+    let mut ui = Command::new(&launcher)
+        .current_dir(&bin)
+        .spawn()
+        .map_err(|e| format!("could not open the launcher: {e}"))?;
+
+    let mut attached: Option<Attached> = None;
+    loop {
+        let running = find_process(SERVER);
+        match (&attached, running) {
+            (None, Some(pid)) => match Attached::start(root, pid) {
+                Ok(a) => attached = Some(a),
+                Err(e) => eprintln!("[host] {e}"),
+            },
+            (Some(_), None) => {
+                if let Some(a) = attached.take() {
+                    a.stop();
+                }
+            }
+            _ => {}
+        }
+        // The launcher normally stays open, but closing it is the clearest way to say
+        // "I am done hosting", so stop once it and the server are both gone.
+        if attached.is_none() && matches!(ui.try_wait(), Ok(Some(_))) {
+            break;
+        }
+        std::thread::sleep(POLL);
+    }
+    if let Some(a) = attached.take() {
+        a.stop();
+    }
+    Ok(())
+}
+
+/// One running dedicated server, and everything that exists only while it runs.
+struct Attached {
+    tunnel: Child,
+}
+
+impl Attached {
+    fn start(root: &Path, pid: u32) -> Result<Self, String> {
+        // The port is bound a moment after the process appears.
+        std::thread::sleep(Duration::from_millis(600));
+        let port = server_port(root, pid);
+        let report = reach::probe(port);
+        let announce = report.join_address(port);
+        match &announce {
+            Some(addr) => println!("[host] server up on port {port}; invite address {addr}"),
+            None => println!("[host] server up on port {port}. {}", report.advice()),
+        }
+        let tunnel = spawn_tunnel(root, port, announce.as_deref())?;
+        println!("[host] ready: Join Game works while the server runs");
+        Ok(Self { tunnel })
+    }
+
+    fn stop(mut self) {
+        let _ = self.tunnel.kill();
+        let _ = self.tunnel.wait();
+        clear_presence();
+        println!("[host] server stopped - tunnel closed, invite withdrawn");
+    }
+}
+
+/// The port the server actually bound. The launcher's "Port" field is only a hint: read
+/// it from the config and from Windows, and trust Windows first.
+fn server_port(root: &Path, pid: u32) -> u16 {
+    let configured = netcfg::read_config(root).ok().and_then(|(_, vars)| {
+        vars.get("DedicatedServerPort")
+            .and_then(|(_, v)| v.trim().parse::<u16>().ok())
+    });
+    let bound = udp_ports(pid);
+    if let Some(c) = configured {
+        if bound.is_empty() || bound.contains(&c) {
+            return c;
+        }
+    }
+    bound.first().copied().or(configured).unwrap_or(3555)
+}
+
+fn spawn_tunnel(root: &Path, port: u16, announce: Option<&str>) -> Result<Child, String> {
+    let exe = std::env::current_exe().unwrap_or_else(|_| root.join("ggxnet.exe"));
+    let dir = root.join("GGXNet");
+    let _ = std::fs::create_dir_all(&dir);
+    let log = dir.join("tunnel.log");
+    let out = std::fs::File::create(&log).ok();
+
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new(&exe);
+    cmd.creation_flags(0x0800_0000);
+    cmd.arg("host").arg("--root").arg(root).arg("--steam");
+    cmd.arg("--server-port").arg(port.to_string());
+    if let Some(addr) = announce {
+        cmd.arg("--announce").arg(addr);
+    }
+    if let Some(f) = out {
+        let f2 = f.try_clone().ok();
+        cmd.stdout(Stdio::from(f));
+        if let Some(f2) = f2 {
+            cmd.stderr(Stdio::from(f2));
+        }
+    }
+    cmd.spawn()
+        .map_err(|e| format!("could not start the tunnel: {e}"))
+}
+
+/// The invite lives in Steam's presence, not in this process, so it has to be cleared
+/// explicitly or a stale "Join Game" outlives the server.
+fn clear_presence() {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("ggxnet.exe"));
+    let _ = Command::new(exe)
+        .args(["presence", "--seconds", "1"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn ensure_appid(bin: &Path) {
+    let p = bin.join("steam_appid.txt");
+    if !p.is_file() {
+        let _ = std::fs::write(&p, format!("{GAME_APPID}\n"));
+    }
+}
+
+/// First process id with this image name, from a Toolhelp snapshot: the same list Task
+/// Manager shows, no handles and no elevation.
+fn find_process(image: &str) -> Option<u32> {
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; 260],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Process32FirstW(snap: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snap: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(h: isize) -> i32;
+    }
+
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == -1 {
+            return None;
+        }
+        let mut entry: ProcessEntry32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        let mut found = None;
+        let mut more = Process32FirstW(snap, &mut entry) != 0;
+        while more {
+            let name: String = entry
+                .sz_exe_file
+                .iter()
+                .take_while(|c| **c != 0)
+                .map(|c| *c as u8 as char)
+                .collect();
+            if name.eq_ignore_ascii_case(image) {
+                found = Some(entry.th32_process_id);
+                break;
+            }
+            more = Process32NextW(snap, &mut entry) != 0;
+        }
+        CloseHandle(snap);
+        found
+    }
+}
+
+/// UDP ports a process holds, from the extended UDP table. Empty when Windows will not
+/// say, in which case the config value is used.
+fn udp_ports(pid: u32) -> Vec<u16> {
+    #[repr(C)]
+    struct Row {
+        addr: u32,
+        port: u32,
+        pid: u32,
+    }
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetExtendedUdpTable(
+            table: *mut c_void,
+            size: *mut u32,
+            order: i32,
+            af: u32,
+            class: u32,
+            reserved: u32,
+        ) -> u32;
+    }
+
+    const AF_INET: u32 = 2;
+    const UDP_TABLE_OWNER_PID: u32 = 1;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+    unsafe {
+        let mut size = 0u32;
+        let rc = GetExtendedUdpTable(
+            std::ptr::null_mut(),
+            &mut size,
+            0,
+            AF_INET,
+            UDP_TABLE_OWNER_PID,
+            0,
+        );
+        if rc != ERROR_INSUFFICIENT_BUFFER || size == 0 {
+            return Vec::new();
+        }
+        // u32 words keep the table 4-byte aligned; the first word is the row count.
+        let mut words = vec![0u32; (size as usize + 3) / 4];
+        let rc = GetExtendedUdpTable(
+            words.as_mut_ptr() as *mut c_void,
+            &mut size,
+            0,
+            AF_INET,
+            UDP_TABLE_OWNER_PID,
+            0,
+        );
+        if rc != 0 {
+            return Vec::new();
+        }
+        let count = words[0] as usize;
+        let rows = std::slice::from_raw_parts(words.as_ptr().add(1) as *const Row, count);
+        rows.iter()
+            .filter(|r| r.pid == pid)
+            .map(|r| {
+                let p = r.port;
+                (((p & 0xff) << 8) | ((p >> 8) & 0xff)) as u16
+            })
+            .filter(|p| *p != 0)
+            .collect()
+    }
+}
