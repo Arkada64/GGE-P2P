@@ -1,0 +1,15 @@
+# Build output
+/target/
+/dist/
+ggxnet.exe
+
+# Runtime artefacts
+steam_appid.txt
+players.txt
+*.xml.orig
+
+# Valve's redistributable. Add your own copy to native/ - see native/README.md
+/native/steam_api64.dll
+
+# Python caches from tools/
+__pycache__/

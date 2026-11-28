@@ -1,0 +1,13 @@
+[package]
+name = "ggxnet"
+version = "0.1.0"
+edition = "2021"
+description = "GasGuzzlers Extreme: Steam P2P tunnel + dedicated-server settings panel"
+
+[[bin]]
+name = "ggxnet"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2
+panic = "abort"

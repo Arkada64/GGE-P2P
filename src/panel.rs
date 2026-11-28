@@ -1,0 +1,484 @@
+//! Local settings panel: a tiny HTTP server that renders the dedicated-server
+//! rules and can start the server and the tunnel. Bound to 127.0.0.1 only.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use crate::netcfg::{self, Field, Kind, GROUPS, VOTE_FIELDS};
+use crate::steam;
+
+struct App {
+    root: PathBuf,
+    server: Mutex<Option<Child>>,
+    tunnel: Mutex<Option<Child>>,
+}
+
+fn peers_path(root: &Path) -> PathBuf {
+    root.join("GGXNet").join("players.txt")
+}
+
+fn peers(root: &Path) -> String {
+    std::fs::read_to_string(peers_path(root)).unwrap_or_default().replace('\r', "")
+}
+
+pub fn serve(root: PathBuf, port: u16) -> Result<(), String> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?;
+    let url = format!("http://127.0.0.1:{port}/");
+    println!("GGXNet panel ready: {url}");
+    println!("Press Ctrl+C to stop.");
+
+    match steam::local_steam_id64() {
+        Some(id) => println!("Steam account {id}"),
+        None => println!("Steam account not found (is Steam running and signed in?)"),
+    }
+
+    let app = Arc::new(App {
+        root,
+        server: Mutex::new(None),
+        tunnel: Mutex::new(None),
+    });
+
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let _ = handle(app, stream);
+        });
+    }
+    Ok(())
+}
+
+fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
+    let mut head = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = s.read(&mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        head.extend_from_slice(&buf[..n]);
+        if head.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+        if head.len() > 64 * 1024 {
+            return Ok(());
+        }
+    }
+    let text = String::from_utf8_lossy(&head).to_string();
+    let (head_part, rest) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let mut lines = head_part.lines();
+    let req = lines.next().unwrap_or("");
+    let mut it = req.split_whitespace();
+    let method = it.next().unwrap_or("GET");
+    let target = it.next().unwrap_or("/");
+    let mut content_len = 0usize;
+    for l in lines {
+        if let Some(v) = l.to_ascii_lowercase().strip_prefix("content-length:") {
+            content_len = v.trim().parse().unwrap_or(0);
+        }
+    }
+
+    let mut body = rest.to_string();
+    while body.len() < content_len {
+        let n = s.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        body.push_str(&String::from_utf8_lossy(&buf[..n]));
+        if body.len() >= content_len {
+            break;
+        }
+    }
+
+    let (_path, query) = match target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (target, ""),
+    };
+
+    if method == "POST" {
+        let form = parse_form(&body);
+        let then = form.get("then").cloned().unwrap_or_default();
+        if let Some(p) = form.get("Peers") {
+            let _ = std::fs::create_dir_all(app.root.join("GGXNet"));
+            let _ = std::fs::write(peers_path(&app.root), p);
+        }
+        let mut updates = BTreeMap::new();
+        for f in all_fields() {
+            match f.kind {
+                Kind::Check => {
+                    updates.insert(f.name.to_string(), if form.contains_key(f.name) { "1".into() } else { "0".into() });
+                }
+                _ => {
+                    if let Some(v) = form.get(f.name) {
+                        updates.insert(f.name.to_string(), v.clone());
+                    }
+                }
+            }
+        }
+        let msg = match netcfg::save_config(&app.root, &updates) {
+            Ok(_) => "Saved.".to_string(),
+            Err(e) => e,
+        };
+        match then.as_str() {
+            "server" => {
+                let m = start_server(&app);
+                redirect(&mut s, &format!("/?note={}", urlencode(&m)))?;
+                return Ok(());
+            }
+            "tunnel" => {
+                let m = start_tunnel(&app);
+                redirect(&mut s, &format!("/?note={}", urlencode(&m)))?;
+                return Ok(());
+            }
+            "stop" => {
+                stop_all(&app);
+                redirect(&mut s, "/?note=Stopped%20the%20server%20and%20tunnel.")?;
+                return Ok(());
+            }
+            _ => {
+                redirect(&mut s, &format!("/?note={}", urlencode(&msg)))?;
+                return Ok(());
+            }
+        }
+    }
+
+    let note = query_param(query, "note").unwrap_or_default();
+    let trace = std::env::var_os("GGX_TRACE").is_some();
+    if trace {
+        eprintln!("[panel] rendering {method} {target}");
+    }
+    let html = render(&app, &note);
+    if trace {
+        eprintln!("[panel] rendered {} bytes", html.len());
+    }
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{}",
+        html.len(),
+        html
+    );
+    s.write_all(resp.as_bytes())
+}
+
+fn redirect(s: &mut TcpStream, to: &str) -> std::io::Result<()> {
+    let resp = format!("HTTP/1.1 303 See Other\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    s.write_all(resp.as_bytes())
+}
+
+fn parse_form(body: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for pair in body.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        out.insert(urldecode(k), urldecode(v));
+    }
+    out
+}
+
+fn query_param(q: &str, key: &str) -> Option<String> {
+    parse_form(q).get(key).cloned()
+}
+
+fn urldecode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(b[i]);
+                        i += 1;
+                    }
+                }
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn all_fields() -> Vec<&'static Field> {
+    let mut v = Vec::new();
+    for g in GROUPS {
+        v.extend(g.fields.iter());
+    }
+    v.extend(VOTE_FIELDS.iter());
+    v
+}
+
+fn start_server(app: &App) -> String {
+    let mut guard = app.server.lock().unwrap();
+    if let Some(c) = guard.as_mut() {
+        if c.try_wait().ok().flatten().is_none() {
+            return "Dedicated server is already running.".into();
+        }
+    }
+    let bin = app.root.join("Bin64");
+    let exe = bin.join("GGDedicatedServer.exe");
+    if !exe.is_file() {
+        return format!("Missing {}", exe.display());
+    }
+    match Command::new(&exe).current_dir(&bin).spawn() {
+        Ok(c) => {
+            *guard = Some(c);
+            "Dedicated server started.".into()
+        }
+        Err(e) => format!("Could not start server: {e}"),
+    }
+}
+
+fn start_tunnel(app: &App) -> String {
+    let mut guard = app.tunnel.lock().unwrap();
+    if let Some(c) = guard.as_mut() {
+        if c.try_wait().ok().flatten().is_none() {
+            return "Tunnel is already running.".into();
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ggxnet.exe"));
+    let log = app.root.join("GGXNet").join("tunnel.log");
+    let _ = std::fs::create_dir_all(app.root.join("GGXNet"));
+    let out = std::fs::File::create(&log).ok();
+    let mut cmd = Command::new(exe);
+    cmd.arg("host").arg("--root").arg(&app.root).arg("--steam");
+    let ids: Vec<String> = peers(&app.root)
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    if !ids.is_empty() {
+        cmd.arg("--allow").arg(ids.join(","));
+    }
+    if let Some(f) = out {
+        let f2 = f.try_clone().ok();
+        cmd.stdout(Stdio::from(f));
+        if let Some(f2) = f2 {
+            cmd.stderr(Stdio::from(f2));
+        }
+    }
+    match cmd.spawn() {
+        Ok(c) => {
+            *guard = Some(c);
+            format!("Tunnel started (log: {}).", log.display())
+        }
+        Err(e) => format!("Could not start tunnel: {e}"),
+    }
+}
+
+fn stop_all(app: &App) {
+    for slot in [&app.server, &app.tunnel] {
+        if let Some(mut c) = slot.lock().unwrap().take() {
+            let _ = c.kill();
+        }
+    }
+}
+
+fn steam_status(_app: &App) -> String {
+    match steam::local_steam_id64() {
+        Some(id) => format!(
+            "<span class=\"ok\">Steam detected</span> &middot; your SteamID64 <code>{id}</code>"
+        ),
+        None => "<span class=\"bad\">Steam not detected</span><br><small>Start Steam and sign in before hosting.</small>"
+            .to_string(),
+    }
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn render_field(f: &Field, vars: &netcfg::Vars) -> String {
+    let cur = vars.get(f.name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let help = if f.help.is_empty() {
+        String::new()
+    } else {
+        format!("<small>{}</small>", esc(f.help))
+    };
+    let input = match f.kind {
+        Kind::Check => {
+            let on = if cur.trim() == "1" || cur.eq_ignore_ascii_case("true") { " checked" } else { "" };
+            format!("<label class=\"sw\"><input type=\"checkbox\" name=\"{}\"{}><span></span></label>", f.name, on)
+        }
+        Kind::Choice(opts) => {
+            let mut o = String::new();
+            for (v, label) in opts {
+                let sel = if *v == cur { " selected" } else { "" };
+                o.push_str(&format!("<option value=\"{}\"{}>{}</option>", v, sel, esc(label)));
+            }
+            format!("<select name=\"{}\">{}</select>", f.name, o)
+        }
+        Kind::Number => format!(
+            "<input type=\"number\" step=\"any\" name=\"{}\" value=\"{}\">",
+            f.name,
+            esc(&cur)
+        ),
+        Kind::Text => format!("<input type=\"text\" name=\"{}\" value=\"{}\">", f.name, esc(&cur)),
+    };
+    format!(
+        "<div class=\"row\"><div class=\"lbl\"><label for=\"{n}\">{l}</label>{h}</div><div class=\"ctl\">{i}</div></div>",
+        n = f.name,
+        l = esc(f.label),
+        h = help,
+        i = input
+    )
+}
+
+fn render(app: &App, note: &str) -> String {
+    let trace = std::env::var_os("GGX_TRACE").is_some();
+    let (_, vars) = netcfg::read_config(&app.root).unwrap_or_default();
+    if trace {
+        eprintln!("[panel] config read: {} vars", vars.len());
+    }
+    let port = vars.get("DedicatedServerPort").map(|(_, v)| v.clone()).unwrap_or_else(|| "3555".into());
+
+    let mut groups_html = String::new();
+    groups_html.push_str(&format!(
+        "<section class=\"card\"><h2>Players allowed in</h2><p class=\"blurb\">SteamID64 of each friend, comma separated. The tunnel pre-authorises these sessions.</p><div class=\"row\"><div class=\"lbl\"><label for=\"Peers\">Friend SteamIDs</label><small>Leave blank to only allow whoever sends you a packet first.</small></div><div class=\"ctl\"><input type=\"text\" name=\"Peers\" value=\"{}\"></div></div></section>",
+        esc(&peers(&app.root))
+    ));
+    for g in GROUPS {
+        let mut rows = String::new();
+        for f in g.fields {
+            rows.push_str(&render_field(f, &vars));
+        }
+        groups_html.push_str(&format!(
+            "<section class=\"card\"><h2>{}</h2><p class=\"blurb\">{}</p>{}</section>",
+            esc(g.title),
+            esc(g.blurb),
+            rows
+        ));
+    }
+    let mut vote_rows = String::new();
+    for f in VOTE_FIELDS {
+        vote_rows.push_str(&render_field(f, &vars));
+    }
+    groups_html.push_str(&format!(
+        "<section class=\"card\"><h2>Player votes</h2><p class=\"blurb\">Which changes players may put to a vote.</p>{}</section>",
+        vote_rows
+    ));
+
+    let note_html = if note.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"note\">{}</div>", esc(note))
+    };
+
+    format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GGXNet - GasGuzzlers server</title>
+<style>
+:root{{--bg:#12130f;--card:#1b1d17;--line:#2e3226;--tx:#e8e6dc;--mut:#9aa08c;--acc:#c8ff4d;--bad:#ff6b5e}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#242a18,#0d0e0a 60%);color:var(--tx);font:15px/1.5 "Segoe UI",system-ui,sans-serif}}
+header{{position:sticky;top:0;z-index:5;display:flex;gap:18px;align-items:center;justify-content:space-between;padding:14px 26px;background:#0f100c;border-bottom:1px solid var(--line)}}
+h1{{font:700 20px/1.2 "Segoe UI";letter-spacing:.5px;margin:0}} h1 span{{color:var(--acc)}}
+.wrap{{display:grid;grid-template-columns:1fr 340px;gap:22px;max-width:1180px;margin:22px auto;padding:0 22px 60px;align-items:start}}
+.card{{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:18px}}
+h2{{margin:0 0 4px;font-size:15px;text-transform:uppercase;letter-spacing:1.2px}}
+.blurb{{margin:0 0 12px;color:var(--mut);font-size:13px}}
+.row{{display:grid;grid-template-columns:1fr 240px;gap:14px;align-items:center;padding:9px 0;border-top:1px solid #23261d}}
+.row:first-of-type{{border-top:0}}
+.lbl label{{font-weight:600}} .lbl small{{display:block;color:var(--mut);font-size:12px;margin-top:2px}}
+input[type=text],input[type=number],select{{width:100%;background:#101208;border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:8px 10px;font:inherit}}
+input:focus,select:focus{{outline:2px solid var(--acc);outline-offset:1px}}
+.sw input{{display:none}}
+.sw span{{display:block;width:46px;height:26px;border-radius:20px;background:#313628;position:relative;cursor:pointer;transition:.15s}}
+.sw span::after{{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#8e9680;transition:.15s}}
+.sw input:checked+span{{background:#3f4a20}} .sw input:checked+span::after{{left:23px;background:var(--acc)}}
+.actions{{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}}
+button{{font:600 14px inherit;padding:10px 16px;border-radius:9px;border:1px solid var(--line);background:#22261a;color:var(--tx);cursor:pointer}}
+button.primary{{background:var(--acc);color:#111;border-color:var(--acc)}}
+button.danger{{background:#2a1a17;border-color:#4a2a24;color:#ffb3aa}}
+button:hover{{filter:brightness(1.12)}}
+.note{{background:#20301a;border:1px solid #3d5a22;color:#d8ffb0;padding:10px 14px;border-radius:10px;margin-bottom:16px}}
+aside .card{{position:sticky;top:76px}}
+code{{background:#0e1009;padding:2px 6px;border-radius:5px;font-family:Consolas,monospace;font-size:13px}}
+.ok{{color:var(--acc);font-weight:600}} .bad{{color:var(--bad);font-weight:600}}
+ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3c4}}
+@media(max-width:900px){{.wrap{{grid-template-columns:1fr}}aside .card{{position:static}}}}
+</style></head><body>
+<header><h1>GGX<span>Net</span> &middot; GasGuzzlers Extreme</h1>
+<form method="post"><button class="danger" name="then" value="stop">Stop everything</button></form></header>
+<div class="wrap"><main>
+{note}
+<form method="post">
+{groups}
+<div class="card actions">
+<button class="primary" name="then" value="save">Save settings</button>
+<button name="then" value="server">Start dedicated server</button>
+<button name="then" value="tunnel">Start tunnel</button>
+<button name="then" value="stop">Stop</button>
+</div>
+</form>
+</main>
+<aside><section class="card">
+<h2>Live status</h2>
+<p style="margin:6px 0 14px">{steam}</p>
+<h2>Friends join with</h2>
+<ol>
+<li>Start the tunnel here, then send them your SteamID64 above.</li>
+<li>They run <code>ggxnet join --peer &lt;your id&gt;</code>.</li>
+<li>In game: <b>Multiplayer &rarr; CONNECT TO IP &rarr; 127.0.0.1</b>.</li>
+</ol>
+<p style="margin:12px 0 0;color:var(--mut);font-size:13px">Game port <code>{port}</code>. No router or port-forward changes are needed.</p>
+</section></aside></div></body></html>"#,
+        note = note_html,
+        groups = groups_html,
+        steam = {
+            if trace {
+                eprintln!("[panel] steam status");
+            }
+            steam_status(app)
+        },
+        port = esc(&port)
+    )
+}
+
+/// Make sure `steam_appid.txt` exists next to whatever DLL we will load.
+pub fn prepare(_root: &Path) {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            let p = d.join("steam_appid.txt");
+            if !p.exists() {
+                let _ = std::fs::write(p, "243800\n");
+            }
+        }
+    }
+}
+
+pub fn open_browser(url: &str) {
+    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+}
+
