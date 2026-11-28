@@ -26,20 +26,46 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Started with no arguments at all means it was double-clicked: ask what to do
+    // instead of guessing that they want to host. Anything with arguments keeps the
+    // non-interactive behaviour, which is what scripts and the verify harness use.
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut wait_at_end = false;
+    if args.is_empty() && console_attached() {
+        match menu() {
+            Some(choice) => args = choice,
+            None => fast_exit(0),
+        }
+        wait_at_end = true;
+    }
+
     let cmd = args.first().cloned().unwrap_or_else(|| "panel".into());
 
     // Only these actually read or write the install. Everything else (the joiner
     // agent, discovery, install/uninstall) must work from any folder.
     const NEEDS_ROOT: &[&str] = &["panel", "host", "vars", "verify", "pad"];
+    // Joining and the agent still have to find the appid, so they need the install too
+    // unless they are handed a raw UDP endpoint.
+    let needs_steam = (cmd == "join" || cmd == "agent")
+        && !has(&args, "--loopback")
+        && flag(&args, "--transport").as_deref() != Some("udp");
     let root = match netcfg::find_game_root(flag_path(&args, "--root")) {
         Ok(r) => r,
         Err(e) => {
-            if NEEDS_ROOT.contains(&cmd.as_str()) {
-                eprintln!("{e}");
-                std::process::exit(2);
+            if NEEDS_ROOT.contains(&cmd.as_str()) || needs_steam {
+                match ask_root() {
+                    Some(p) => p,
+                    None => {
+                        eprintln!("{e}");
+                        if wait_at_end {
+                            press_enter();
+                        }
+                        fast_exit(2);
+                    }
+                }
+            } else {
+                PathBuf::new()
             }
-            PathBuf::new()
         }
     };
 
@@ -56,13 +82,19 @@ fn main() {
             None => match netcfg::saved_root() {
                 Some(p) => {
                     println!("game folder: {}", p.display());
+                    println!(
+                        "  change it with: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
+                    );
                     Ok(())
                 }
-                None => Err(
-                    "no game folder remembered.\n       \
-                     Run: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
-                        .into(),
-                ),
+                None => match ask_root() {
+                    Some(_) => Ok(()),
+                    None => Err(
+                        "no game folder remembered.\n       \
+                         Run: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
+                            .into(),
+                    ),
+                },
             },
         },
         "panel" => {
@@ -189,8 +221,13 @@ fn main() {
             }
             Err(e) => Err(e),
         },
+        "pack" => cmd_pack(),
         "--help" | "-h" | "help" => {
-            println!("ggxnet panel | host | join --peer <id> | selftest | vars | steamid");
+            println!("ggxnet                                   no arguments: the double-click menu");
+            println!("  panel [--port 8099] | host              settings panel / host-side tunnel");
+            println!("  join --auto | join --peer <steamid64>  join as a client");
+            println!("  agent --install [--start] | --uninstall");
+            println!("  root [DIR] | pack | vars | verify | pad | selftest | steamid | friends");
             Ok(())
         }
         other => Err(format!("unknown command {other:?} (try --help)")),
@@ -198,9 +235,103 @@ fn main() {
 
     if let Err(e) = result {
         eprintln!("error: {e}");
+        if wait_at_end {
+            press_enter();
+        }
         fast_exit(1);
     }
+    if wait_at_end {
+        press_enter();
+    }
     fast_exit(0);
+}
+
+/// One line from the console, or `None` when there is nothing to read from. Every
+/// interactive path goes through this, so a pipe, a script or a scheduler never blocks.
+fn read_line(prompt: &str) -> Option<String> {
+    use std::io::Write;
+    if !console_attached() {
+        return None;
+    }
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line),
+    }
+}
+
+/// A double-click used to close on an error before anyone could read it.
+fn press_enter() {
+    let _ = read_line("\nPress Enter to close this window.");
+}
+
+/// What a double-click gets: the four things someone would otherwise need the command
+/// line for. Returns the arguments to run with, or `None` to quit.
+fn menu() -> Option<Vec<String>> {
+    println!();
+    println!("  GGXNet - GasGuzzlers Extreme multiplayer");
+    println!("  ----------------------------------------");
+    println!("  1) Host a game");
+    println!("  2) Join a friend's game");
+    println!("  3) Set up the joiner agent (join by clicking Join Game in Steam)");
+    println!("  4) Tell it where the game is installed");
+    println!("  q) Quit");
+    loop {
+        let choice = read_line("\nChoice [1]: ")?;
+        match choice.trim() {
+            "" | "1" => return Some(vec!["panel".into()]),
+            "2" => return Some(vec!["join".into(), "--auto".into()]),
+            "3" => {
+                return Some(vec!["agent".into(), "--install".into(), "--start".into()])
+            }
+            "4" => return Some(vec!["root".into()]),
+            "q" | "Q" => return None,
+            other => println!("  not a choice: {other}"),
+        }
+    }
+}
+
+/// First run, or an install that moved: ask once and remember the answer.
+fn ask_root() -> Option<PathBuf> {
+    if !console_attached() {
+        return None;
+    }
+    println!();
+    println!("Where is GasGuzzlers Extreme installed?");
+    println!("  Steam -> right click the game -> Manage -> Browse local files");
+    println!("  (the folder that contains Bin64)");
+    loop {
+        let line = read_line("\nFolder path (Enter to cancel): ")?;
+        let path = line.trim().trim_matches('"');
+        if path.is_empty() {
+            return None;
+        }
+        match netcfg::save_root(std::path::Path::new(path)) {
+            Ok(saved) => {
+                println!("game folder set to {} - not asked again", saved.display());
+                return Some(saved);
+            }
+            Err(_) => {
+                println!("  that folder was not recognised. Look for the one with Bin64 in it.")
+            }
+        }
+    }
+}
+
+/// Is this process attached to a real console? Prompts check it so nothing interactive
+/// can hang a pipe, a script or the verify harness.
+fn console_attached() -> bool {
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    unsafe {
+        let h = GetStdHandle(STD_INPUT_HANDLE);
+        if h == 0 || h == -1 {
+            return false;
+        }
+        let mut mode = 0u32;
+        GetConsoleMode(h, &mut mode) != 0
+    }
 }
 
 /// End the process without running CRT atexit hooks or DLL detach handlers.
@@ -221,6 +352,8 @@ fn fast_exit(code: i32) -> ! {
 extern "system" {
     fn GetCurrentProcess() -> isize;
     fn TerminateProcess(handle: isize, code: u32) -> i32;
+    fn GetStdHandle(which: u32) -> isize;
+    fn GetConsoleMode(handle: isize, mode: *mut u32) -> i32;
     fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
 }
 
@@ -396,6 +529,80 @@ fn cmd_verify(root: &std::path::Path) -> Result<(), String> {
     match steam::Steam::init(None, root) {
         Ok(s) => println!("      PASS init ok, {}", s.probe()),
         Err(e) => println!("      SKIP {e}"),
+    }
+    Ok(())
+}
+
+/// `--start`: register the autostart entry *and* run it now, so nobody has to log out for
+/// the agent to take effect.
+fn start_agent(exe: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new(exe)
+        .arg("agent")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not start the agent: {e}"))
+}
+
+/// Rebuild what you hand to a joiner: this exe, the optional shim and JOINING.md. This is
+/// the pack-joiner.cmd that used to do it, without the cmd.
+fn cmd_pack() -> Result<(), String> {
+    use std::fs;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe
+        .parent()
+        .ok_or("cannot tell which folder this exe is in")?
+        .to_path_buf();
+    let dist = dir.join("dist");
+    let out = dist.join("GGE-P2P-Joiner");
+    if dist.exists() {
+        fs::remove_dir_all(&dist).map_err(|e| format!("cannot clear {}: {e}", dist.display()))?;
+    }
+    fs::create_dir_all(&out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
+
+    let copy = |name: &str, to: std::path::PathBuf| -> Result<(), String> {
+        let from = dir.join(name);
+        if !from.exists() {
+            return Ok(());
+        }
+        fs::copy(&from, &to)
+            .map(|_| ())
+            .map_err(|e| format!("cannot copy {name}: {e}"))
+    };
+
+    fs::copy(&exe, out.join("ggxnet.exe")).map_err(|e| format!("cannot copy the exe: {e}"))?;
+    copy("xinput9_1_0.dll", out.join("xinput9_1_0.dll"))?;
+    copy("JOINING.md", out.join("README.md"))?;
+
+    let native = dir.join("native").join("steam_api64.dll");
+    if native.exists() {
+        fs::create_dir_all(out.join("native")).map_err(|e| e.to_string())?;
+        fs::copy(&native, out.join("native").join("steam_api64.dll"))
+            .map_err(|e| format!("cannot copy steam_api64.dll: {e}"))?;
+        println!("included native\\steam_api64.dll");
+    } else {
+        println!("no native\\steam_api64.dll - the joiner falls back to the game's own copy");
+    }
+
+    let zip = dist.join("GGE-P2P-Joiner.zip");
+    let zipped = std::process::Command::new("tar")
+        .arg("-a")
+        .arg("-c")
+        .arg("-f")
+        .arg(&zip)
+        .arg("-C")
+        .arg(&dist)
+        .arg("GGE-P2P-Joiner")
+        .status();
+    println!("wrote {}", out.display());
+    match zipped {
+        Ok(s) if s.success() => println!("wrote {}", zip.display()),
+        _ => return Err("the folder is ready but `tar` could not build the zip".into()),
     }
     Ok(())
 }
@@ -696,7 +903,13 @@ fn run_agent(root: &std::path::Path, args: &[String]) -> Result<(), String> {
     if has(args, "--install") || has(args, "--uninstall") {
         let r = if has(args, "--install") {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            run_key::set(&format!("\"{}\" agent", exe.display()))
+            run_key::set(&format!("\"{}\" agent", exe.display())).and_then(|()| {
+                if has(args, "--start") {
+                    start_agent(&exe)
+                } else {
+                    Ok(())
+                }
+            })
         } else {
             run_key::remove()
         };
@@ -710,6 +923,9 @@ fn run_agent(root: &std::path::Path, args: &[String]) -> Result<(), String> {
                         "will no longer start with Windows"
                     }
                 );
+                if has(args, "--install") && has(args, "--start") {
+                    println!("[agent] running now - Join Game in Steam works without a window");
+                }
                 Ok(())
             }
             Err(e) => Err(e),

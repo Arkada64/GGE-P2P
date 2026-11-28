@@ -27,24 +27,24 @@ no runtime and no Rust, and it does not have to live inside the game folder.
 1. **Download.** Use **Code → Download ZIP** on this page, or
    `git clone https://github.com/Arkada64/GGXNET.git`, and unpack it wherever you keep
    tools.
-2. **Point it at the game, once.** Double-click **`Host a game.cmd`**. On the first run it
-   asks for your game folder (`...\steamapps\common\GasGuzzlersExtreme`) and remembers it
-   in `root.txt`, so it never asks again. From a shell instead:
-   ```
-   ggxnet.exe root "C:\path\to\GasGuzzlersExtreme"
-   ```
-3. **Host.** `Host a game.cmd` opens the settings panel at
-   `http://127.0.0.1:8099/`. Set your rules, press **Go live**, then start GasGuzzlers and
-   pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
+2. **Double-click `ggxnet.exe`.** A short menu appears: host a game, join a friend's, set
+   up the joiner agent, or tell it where the game is installed.
+3. **Host: pick 1.** The first run asks for your game folder
+   (`...\steamapps\common\GasGuzzlersExtreme`, the one containing `Bin64`) and remembers it
+   in `root.txt`, so it never asks again; the settings panel then opens at
+   `http://127.0.0.1:8099/`. Set your rules, press **Go live**, start GasGuzzlers and pick
+   **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
 4. **Invite.** Leave the game open: the invite is published while GasGuzzlers is running
    and withdrawn when you close it, so Steam's Play button keeps working in between.
-5. **Friends** click **Join Game** next to your name in Steam. What they need, and what to
-   do if it does not connect, is in [JOINING.md](JOINING.md) — send them that file, or the
-   `GGE-P2P-Joiner.zip` that `pack-joiner.cmd` builds.
+5. **Friends** pick **2) Join a friend's game** in their own copy, or click **Join Game**
+   next to your name in Steam once they have the agent. What they need, and what to do if
+   it does not connect, is in [JOINING.md](JOINING.md) — send them that file, or the
+   `GGE-P2P-Joiner.zip` that `ggxnet.exe pack` builds.
 
 Windows SmartScreen warns about an unsigned executable the first time; **More info → Run
-anyway**. To update, replace the files with the new download but keep `root.txt` — that is
-where your game folder is remembered.
+anyway**. A window started by double-clicking waits for Enter before it closes, so an error
+cannot vanish before you have read it. To update, replace the files with the new download
+but keep `root.txt` — that is where your game folder is remembered.
 
 The optional controller shim (`xinput9_1_0.dll`) is included too, but it is not needed for
 multiplayer: see [Controllers](#controllers-highly-experimental).
@@ -96,15 +96,16 @@ multiplayer.
 ## Requirements
 
 * Windows x64, Steam running and signed in, owning app id **243800**.
-* The game installed. Run `ggxnet root "C:\path\to\GasGuzzlersExtreme"` once, or let
-  `Host a game.cmd` ask for it on first run — it is remembered next to the exe.
+* The game installed. The first run asks for the folder, or pass it once with
+  `ggxnet.exe root "C:\path\to\GasGuzzlersExtreme"` — it is remembered next to the exe.
 * Rust only if you want to rebuild. A prebuilt `ggxnet.exe` is included.
 * Any DLC content the server uses must be owned by **every** player, not just the host
   (the two panel switches host vanilla content instead).
 
 ## Hosting
 
-1. Run **`Host a game.cmd`**. The settings page opens at `http://127.0.0.1:8099/`.
+1. Run `ggxnet.exe` and pick **1) Host a game** (or run `ggxnet.exe panel`). The settings
+   page opens at `http://127.0.0.1:8099/`.
 2. Set your rules, and switch off **Full Metal Frenzy / Zombie content** if anyone
    joining does not own those DLCs. The switches map onto the server's own
    `DoNotUseFMFDLC` / `DoNotUseFMZDLC` variables.
@@ -118,13 +119,14 @@ multiplayer.
 If the host's panel shows a public address under **Friends join with**, do nothing: click
 **Join Game** next to their name in Steam and the game opens connected.
 
-Only when the host's panel says it could not open a port do you need the agent:
-**`Install Agent.cmd`** once, a per-user autostart entry, no admin rights. It binds
-`127.0.0.1:3555` and idles, asking Steam who is hosting only when the game sends its first
-packet. **CONNECT TO IP → `127.0.0.1`** works identically if the Steam button is missing.
+Only when the host's panel says it could not open a port do you need the agent: pick
+**3) Set up the joiner agent** in `ggxnet.exe` once — a per-user autostart entry, no admin
+rights, running from that moment. It binds `127.0.0.1:3555` and idles, asking Steam who is
+hosting only when the game sends its first packet. **CONNECT TO IP → `127.0.0.1`** works
+identically if the Steam button is missing.
 
-`Join a game.cmd` is the no-install option: keep its window open and press Enter. The
-joiner's side is described in [JOINING.md](JOINING.md).
+Picking **2) Join a friend's game** is the no-install option: keep its window open while you
+play. The joiner's side is described in [JOINING.md](JOINING.md).
 
 ## Controllers (highly experimental)
 
@@ -182,6 +184,7 @@ Known limits, stated plainly:
 ## Commands
 
 ```
+ggxnet                                                  no arguments: the menu
 ggxnet root    [DIR]                                    remember/print the game folder
 ggxnet panel   [--root DIR] [--port 8099] [--no-open]   settings panel
 ggxnet verify                                           prove everything testable alone
@@ -189,9 +192,10 @@ ggxnet host    [--server-port 3555]                     host-side tunnel
 ggxnet join    --peer <steamid64> [--local-port 3555]   join-side tunnel
 ggxnet join    --auto [--local-port 3555]               join the friend who is in game
 ggxnet agent   [--local-port 3555]                      resident joiner: waits, then joins
-ggxnet agent   --install | --uninstall                  start with Windows, or stop that
+ggxnet agent   --install [--start] | --uninstall          with Windows (and run now), stop that
 ggxnet friends                                          who on your list is in game
 ggxnet pad     [--install|--remove|--watch|--verbose]   optional controller shim
+ggxnet pack                                             rebuild the joiner kit in dist/
 ggxnet host --transport udp --bind 127.0.0.1:3558 --server-port 3555
 ggxnet join --transport udp --connect 127.0.0.1:3558 --local-port 3555
 ggxnet selftest                                         relay engine only
@@ -211,7 +215,7 @@ src/lib.rs      the controller shim, built as xinput9_1_0.dll
 src/hidpad.rs   HID gamepad decoding for the shim
 native/         place Valve's steam_api64.dll here (not committed - see native/README.md)
 tools/          analysis and maintenance scripts (PE dumper, panel driver, repo metadata)
-*.cmd           host/join/agent launchers, and pack-joiner.cmd to build the joiner kit
+ggxnet.exe      the prebuilt tool; double-click for the menu
 ```
 
 ## Rebuilding
@@ -223,7 +227,7 @@ copy target\release\ggxnet.exe ggxnet.exe
 copy target\release\xinput9_1_0.dll xinput9_1_0.dll
 ```
 
-No external crates, so it builds without network access. `pack-joiner.cmd` rebuilds the
+No external crates, so it builds without network access. `ggxnet.exe pack` rebuilds the
 joiner kit in `dist/`.
 
 `native/steam_api64.dll` is Valve's current redistributable (`SteamNetworking006`); the

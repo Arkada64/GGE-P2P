@@ -39,11 +39,11 @@ The host's panel says so plainly when their router would not open a port — usu
 ISP that puts them behind a NAT they do not control. Then the agent bridges the same
 click over Steam instead:
 
-1. Put this folder wherever you like. If it is not inside your GasGuzzlers Extreme
-   install, the agent needs to be told where the game is — `Install Agent.cmd` asks
-   for the folder once, or run `ggxnet.exe root "C:\...\GasGuzzlersExtreme"`
-   (`Steam -> right click the game -> Manage -> Browse local files` opens it).
-2. Double-click **`Install Agent.cmd`** and press a key when it finishes.
+1. Put this folder wherever you like. The agent has to know where the game is; the first
+   run asks once (`Steam -> right click the game -> Manage -> Browse local files` opens
+   the folder), or run `ggxnet.exe root "C:\...\GasGuzzlersExtreme"`.
+2. Double-click **`ggxnet.exe`** and pick **3) Set up the joiner agent**. It is running
+   from that moment, and at every future login.
 
 That is the whole setup. It is a per-user setting, so no admin rights, and it takes
 effect immediately as well as at every future login.
@@ -63,9 +63,9 @@ If Steam's button does not appear, or the game asks for an address:
 
 ## If you would rather not install the agent
 
-Double-click `Join a game.cmd` instead, and leave its window open while you play. Press
-Enter to connect to whichever Steam friend is hosting, or paste a SteamID64. It prints
-the same information:
+Double-click `ggxnet.exe` and pick **2) Join a friend's game** instead, and leave its
+window open while you play. It connects to whichever Steam friend is hosting; to name one
+yourself, run `ggxnet.exe join --peer <SteamID64>`. It prints the same information:
 
    ```
    [join] host peer 7656119...; the game can now connect to 127.0.0.1:3555
