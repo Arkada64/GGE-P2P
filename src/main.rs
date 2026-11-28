@@ -284,17 +284,24 @@ fn press_enter() {
     let _ = read_line("\nPress Enter to close this window.");
 }
 
-/// What a double-click gets: the four things someone would otherwise need the command
-/// line for. Returns the arguments to run with, or `None` to quit.
-fn menu() -> Option<Vec<String>> {
+fn menu_header() {
     println!();
     println!("  GGXNet - GasGuzzlers Extreme multiplayer");
     println!("  ----------------------------------------");
     println!("  1) Host a game");
     println!("  2) Join a friend's game");
-    println!("  3) Set up the joiner agent (join by clicking Join Game in Steam)");
+    println!("  3) Joiner only: set up the agent so Join Game in Steam works");
+    println!("     (only needed when the host's router would not open a port)");
     println!("  4) Tell it where the game is installed");
     println!("  q) Quit");
+    println!();
+    println!("  Option 3 is for the guest, never the host: a host only needs this menu.");
+}
+
+/// What a double-click gets: the four things someone would otherwise need the command
+/// line for. Returns the arguments to run with, or `None` to quit.
+fn menu() -> Option<Vec<String>> {
+    menu_header();
     loop {
         let choice = read_line("\nChoice [1]: ")?;
         match choice.trim() {
@@ -303,7 +310,12 @@ fn menu() -> Option<Vec<String>> {
             "3" => {
                 return Some(vec!["agent".into(), "--install".into(), "--start".into()])
             }
-            "4" => return Some(vec!["root".into(), "--ask".into()]),
+            "4" => {
+                // Setting the folder is not an action to end on: come back to the menu.
+                let current = netcfg::saved_root();
+                ask_root(current.as_deref());
+                menu_header();
+            }
             "q" | "Q" => return None,
             other => println!("  not a choice: {other}"),
         }
@@ -312,38 +324,59 @@ fn menu() -> Option<Vec<String>> {
 
 /// First run, or an install that moved: ask once and remember the answer. With a
 /// `current` folder, Enter keeps it instead of cancelling.
+///
+/// This must never trap anyone: it accepts the usual near-misses (a pasted path in
+/// quotes, or `Bin64` itself), says why a path was rejected, and gives up after three
+/// tries instead of asking forever.
 fn ask_root(current: Option<&std::path::Path>) -> Option<PathBuf> {
     if !console_attached() {
         return None;
     }
     println!();
     println!("Where is GasGuzzlers Extreme installed?");
-    println!("  Steam -> right click the game -> Manage -> Browse local files");
-    println!("  (the folder that contains Bin64)");
+    println!("  In Steam: right click the game -> Manage -> Browse local files");
+    println!("  That folder holds Bin64 and GasGuzzlers.exe - not Bin64 itself.");
     if let Some(c) = current {
         println!("  now: {}", c.display());
     }
     let prompt = if current.is_some() {
-        "\nFolder path (Enter keeps the current one): "
+        "\nFolder path (Enter keeps the current one, q cancels): "
     } else {
-        "\nFolder path (Enter to cancel): "
+        "\nFolder path (Enter skips, q cancels): "
     };
-    loop {
-        let line = read_line(prompt)?;
-        let path = line.trim().trim_matches('"');
-        if path.is_empty() {
+    for _ in 0..3 {
+        let line = match read_line(prompt) {
+            Some(l) => l,
+            None => return current.map(|c| c.to_path_buf()),
+        };
+        let typed = line.trim().trim_matches('"');
+        if typed.is_empty() {
             return current.map(|c| c.to_path_buf());
         }
-        match netcfg::save_root(std::path::Path::new(path)) {
+        if typed.eq_ignore_ascii_case("q") {
+            return None;
+        }
+        // Pointing at Bin64 is the usual miss, and its parent is the install.
+        let mut path = std::path::PathBuf::from(typed);
+        let is_bin64 = path
+            .file_name()
+            .map(|n| n.eq_ignore_ascii_case("bin64"))
+            .unwrap_or(false);
+        if is_bin64 {
+            if let Some(parent) = path.parent() {
+                path = parent.to_path_buf();
+            }
+        }
+        match netcfg::save_root(&path) {
             Ok(saved) => {
                 println!("game folder set to {} - not asked again", saved.display());
                 return Some(saved);
             }
-            Err(_) => {
-                println!("  that folder was not recognised. Look for the one with Bin64 in it.")
-            }
+            Err(e) => println!("  {e}"),
         }
     }
+    println!("  giving up - fix it later with: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\"");
+    current.map(|c| c.to_path_buf())
 }
 
 /// Is this process attached to a real console? Prompts check it so nothing interactive
@@ -949,6 +982,9 @@ fn run_agent(root: &std::path::Path, args: &[String]) -> Result<(), String> {
                         "will no longer start with Windows"
                     }
                 );
+                if has(args, "--install") {
+                    println!("[agent] joiner side only: the host never installs this");
+                }
                 if has(args, "--install") && has(args, "--start") {
                     println!("[agent] running now - Join Game in Steam works without a window");
                 }
