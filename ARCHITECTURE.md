@@ -120,6 +120,13 @@ game loads instead of the system one. This repo builds `xinput9_1_0.dll`: it for
 every call to `System32\xinput1_4.dll` and adds a HID-gamepad reader (`hidpad.rs`) for
 the pads Windows never puts in XInput at all.
 
+The pad used here (`045e:02ff`) declares its axes with logical minimum 0 and maximum
+`-1`, which in HID means a *signed* 16-bit field (`-32768..32767`, resting at zero),
+not an unsigned `0..65535`. Scaling it the unsigned way puts every stick at full lock
+at rest — the car accelerates and reverses at once and nothing else registers. The
+range and each stick's real neutral are therefore taken from the descriptor and the
+pad's first report rather than assumed.
+
 ## Steam is already half-wired
 
 `GasGuzzlersPlugin.plugin` imports from `steam_api64.dll`:

@@ -430,6 +430,10 @@ pub struct PadState {
     pub rx: i16,
     pub ry: i16,
     pub packet: u32,
+    /// What the pad actually reported, before scaling: X, Y, Rx, Ry, Z, Rz. The
+    /// descriptor's midpoint is not always where the pad rests, which is what this
+    /// makes visible.
+    pub raw: [i32; 6],
 }
 
 #[derive(Clone, Copy)]
@@ -625,19 +629,21 @@ pub fn axis_report(path: &str) -> Vec<String> {
     out
 }
 
-/// A descriptor may describe an unsigned field as `0..-1` (all bits set). Treat that
-/// as the width of the field instead of an empty range.
+/// A descriptor may describe a *signed* field as `0..-1` (all bits set). Treat that as
+/// the field's full signed width instead of an empty range.
 fn logical_range(c: &ValueCaps) -> (i32, i32) {
     let (min, max) = (c.logical_min, c.logical_max);
     if max > min {
         return (min, max);
     }
-    let full = match c.bit_size {
-        0..=8 => 255,
-        9..=16 => 65535,
-        _ => i32::MAX,
-    };
-    (min.min(0), full)
+    // `0..-1` (all bits set) means the field is *signed* and uses its whole width.
+    // A 16-bit axis is therefore -32768..32767 resting at zero, not 0..65535 resting
+    // in the middle: scaling the latter way leaves every stick at full lock.
+    match c.bit_size {
+        0..=8 => (-128, 127),
+        9..=16 => (-32768, 32767),
+        _ => (i32::MIN, i32::MAX),
+    }
 }
 
 fn read_axis(preparsed: *mut c_void, a: &Axis, report: &[u8]) -> Option<i32> {
@@ -663,8 +669,11 @@ fn read_axis(preparsed: *mut c_void, a: &Axis, report: &[u8]) -> Option<i32> {
 
 /// `min..max` folded onto the XInput thumb range, with the centre of the raw range
 /// landing on zero and a deadzone applied.
-fn thumb(a: &Axis, raw: i32, deadzone: i32, invert: bool) -> i16 {
-    let center = a.min + (a.max - a.min) / 2;
+fn thumb(a: &Axis, raw: i32, center: i32, deadzone: i32, invert: bool) -> i16 {
+    // `center` is the value the pad reported while it was at rest, not necessarily the
+    // midpoint of the declared range: cheap pads and signed-reporting pads both rest
+    // away from it, and scaling from the wrong neutral pins a stick at full lock.
+    let center = center.clamp(a.min, a.max);
     let span_up = (a.max - center).max(1);
     let span_down = (center - a.min).max(1);
     let mut v: i32 = if raw >= center {
@@ -682,8 +691,11 @@ fn thumb(a: &Axis, raw: i32, deadzone: i32, invert: bool) -> i16 {
 }
 
 fn trigger(a: &Axis, raw: i32) -> u8 {
-    let span = (a.max - a.min).max(1);
-    (((raw - a.min) * 255) / span).clamp(0, 255) as u8
+    // A signed axis rests at zero, so its travel starts there, not at the negative
+    // extreme (which would report half-pressed at rest).
+    let lo = if a.min < 0 && a.max > 0 { 0 } else { a.min };
+    let span = (a.max - lo).max(1);
+    (((raw - lo) * 255) / span).clamp(0, 255) as u8
 }
 
 fn buttons_from(preparsed: *mut c_void, report: &[u8]) -> u16 {
@@ -752,6 +764,60 @@ fn hat_from(a: &Axis, raw: i32) -> u16 {
             3 => DPAD_LEFT,
             _ => 0,
         }
+    }
+}
+
+/// Scaling is checked here because getting it wrong is not subtle in play: a signed
+/// axis scaled as if it were unsigned rests at full lock, which reads as a car that is
+/// accelerating and reversing at once.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn axis(min: i32, max: i32) -> Axis {
+        Axis { page: PAGE_GENERIC, usage: USAGE_X, link: 0, min, max }
+    }
+
+    #[test]
+    fn signed_axis_rests_at_zero() {
+        let a = axis(-32768, 32767);
+        assert_eq!(thumb(&a, 0, 0, 3924, false), 0);
+        assert_eq!(thumb(&a, 32767, 0, 3924, false), 32767);
+        assert_eq!(thumb(&a, -32768, 0, 3924, false), -32768);
+    }
+
+    #[test]
+    fn unsigned_axis_scales_around_its_middle() {
+        let a = axis(0, 65535);
+        assert_eq!(thumb(&a, 32767, 32767, 0, false), 0);
+        assert_eq!(thumb(&a, 65535, 32767, 0, false), 32767);
+        assert_eq!(thumb(&a, 0, 32767, 0, false), -32768);
+    }
+
+    #[test]
+    fn zero_to_minus_one_is_a_signed_range() {
+        let mut c = ValueCaps::default();
+        c.logical_min = 0;
+        c.logical_max = -1;
+        c.bit_size = 16;
+        assert_eq!(logical_range(&c), (-32768, 32767));
+        c.bit_size = 8;
+        assert_eq!(logical_range(&c), (-128, 127));
+    }
+
+    #[test]
+    fn signed_trigger_starts_at_zero() {
+        let a = axis(-32768, 32767);
+        assert_eq!(trigger(&a, 0), 0);
+        assert_eq!(trigger(&a, 32767), 255);
+    }
+
+    #[test]
+    fn hat_positions() {
+        let a = Axis { page: PAGE_GENERIC, usage: USAGE_HAT, link: 0, min: 1, max: 8 };
+        assert_eq!(hat_from(&a, 1), DPAD_UP);
+        assert_eq!(hat_from(&a, 3), DPAD_RIGHT);
+        assert_eq!(hat_from(&a, 0), 0);
     }
 }
 
@@ -878,6 +944,8 @@ pub fn start(
                 let mut buf = vec![0u8; report_len];
                 // `None` until the first report shows where the spare axis rests.
                 let mut combined_confirmed: Option<bool> = if layout2.combined_auto { None } else { Some(true) };
+                // Rest positions, learned from the first report of each stick axis.
+                let mut neutral: [Option<i32>; 4] = [None; 4];
                 loop {
                     if stop.load(Ordering::Relaxed) {
                         break;
@@ -902,33 +970,44 @@ pub fn start(
                     let mut s = PadState::default();
                     if let Some((xa, ya)) = layout2.left {
                         if let Some(v) = read_axis(preparsed, &xa, report) {
-                            s.lx = thumb(&xa, v, dz, false);
+                            let c = *neutral[0].get_or_insert(v);
+                            s.lx = thumb(&xa, v, c, dz, false);
+                            s.raw[0] = v;
                         }
                         if let Some(v) = read_axis(preparsed, &ya, report) {
-                            s.ly = thumb(&ya, v, dz, invert_y);
+                            let c = *neutral[1].get_or_insert(v);
+                            s.ly = thumb(&ya, v, c, dz, invert_y);
+                            s.raw[1] = v;
                         }
                     }
                     if let Some((xa, ya)) = layout2.right {
                         if let Some(v) = read_axis(preparsed, &xa, report) {
-                            s.rx = thumb(&xa, v, dz, false);
+                            let c = *neutral[2].get_or_insert(v);
+                            s.rx = thumb(&xa, v, c, dz, false);
+                            s.raw[2] = v;
                         }
                         if let Some(v) = read_axis(preparsed, &ya, report) {
-                            s.ry = thumb(&ya, v, dz, invert_ry);
+                            let c = *neutral[3].get_or_insert(v);
+                            s.ry = thumb(&ya, v, c, dz, invert_ry);
+                            s.raw[3] = v;
                         }
                     }
                     if let Some(a) = layout2.left_trigger {
                         if let Some(v) = read_axis(preparsed, &a, report) {
                             s.left_trigger = trigger(&a, v);
+                            s.raw[4] = v;
                         }
                     }
                     if let Some(a) = layout2.right_trigger {
                         if let Some(v) = read_axis(preparsed, &a, report) {
                             s.right_trigger = trigger(&a, v);
+                            s.raw[5] = v;
                         }
                     }
                     s.buttons = buttons_from(preparsed, report);
                     if let Some(a) = layout2.combined_trigger {
                         if let Some(v) = read_axis(preparsed, &a, report) {
+                            s.raw[4] = v;
                             let center = a.min + (a.max - a.min) / 2;
                             let is_pair = match combined_confirmed {
                                 Some(known) => known,

@@ -152,17 +152,21 @@ struct Config {
     invert_y: bool,
     invert_ry: bool,
     trigger_mode: hidpad::TriggerMode,
+    log: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
-            index: None,
-            prefer_hid: false,
+            // Steam Input's virtual pad already answers XInput 0 and 1, and this game
+            // does not read it properly, so the HID pad takes slot 0 by default.
+            index: Some(0),
+            prefer_hid: true,
             deadzone: 12,
             invert_y: true,
             invert_ry: true,
             trigger_mode: hidpad::TriggerMode::Auto,
+            log: false,
         }
     }
 }
@@ -204,6 +208,7 @@ fn read_config() -> Config {
             "invert_y" => cfg.invert_y = !(v == "0" || v == "false" || v == "no"),
             "invert_ry" => cfg.invert_ry = !(v == "0" || v == "false" || v == "no"),
             "trigger_mode" => cfg.trigger_mode = hidpad::TriggerMode::parse(&v),
+            "log" => cfg.log = v == "1" || v == "true" || v == "yes",
             _ => {}
         }
     }
@@ -216,6 +221,8 @@ struct Shim {
     tried: bool,
     real_mask: u32,
     mask_at: u32,
+    last_log: hidpad::PadState,
+    last_log_at: u32,
 }
 
 static SHIM: OnceLock<Mutex<Shim>> = OnceLock::new();
@@ -229,6 +236,8 @@ fn shim() -> &'static Mutex<Shim> {
             tried: false,
             real_mask: 0,
             mask_at: 0,
+            last_log: hidpad::PadState::default(),
+            last_log_at: 0,
         })
     })
 }
@@ -304,6 +313,9 @@ fn synthetic(user: u32) -> Option<XInputState> {
         return None;
     }
     let pad = guard.reader.as_ref()?.snapshot();
+    if guard.config.log {
+        log_state(&mut guard, user, &pad);
+    }
     Some(XInputState {
         packet: pad.packet,
         gamepad: XInputGamepad {
@@ -316,6 +328,52 @@ fn synthetic(user: u32) -> Option<XInputState> {
             thumb_ry: pad.ry,
         },
     })
+}
+
+/// With `log=1` in `pad.ini`, every change the game is fed lands in `pad.log` next to
+/// the game, so an in-race problem can be read back instead of guessed at.
+fn log_state(shim: &mut Shim, slot: u32, pad: &hidpad::PadState) {
+    let t = now_ms();
+    let moved = (pad.lx - shim.last_log.lx).abs() > 1500
+        || (pad.ly - shim.last_log.ly).abs() > 1500
+        || (pad.rx - shim.last_log.rx).abs() > 1500
+        || (pad.ry - shim.last_log.ry).abs() > 1500;
+    let changed = pad.buttons != shim.last_log.buttons
+        || pad.left_trigger != shim.last_log.left_trigger
+        || pad.right_trigger != shim.last_log.right_trigger
+        || moved;
+    if !changed && t.wrapping_sub(shim.last_log_at) < 2000 {
+        return;
+    }
+    shim.last_log = *pad;
+    shim.last_log_at = t;
+    let Some(dir) = exe_dir() else { return };
+    let path = dir.join("pad.log");
+    let fresh = !path.exists();
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if fresh {
+            let _ = writeln!(f, "# t slot buttons lt rt lx ly rx ry | raw x y rx ry z rz");
+        }
+        let r = pad.raw;
+        let _ = writeln!(
+            f,
+            "t={t} slot={slot} btns=0x{:04x} lt={} rt={} lx={} ly={} rx={} ry={} | raw {} {} {} {} {} {}",
+            pad.buttons,
+            pad.left_trigger,
+            pad.right_trigger,
+            pad.lx,
+            pad.ly,
+            pad.rx,
+            pad.ry,
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4],
+            r[5]
+        );
+    }
 }
 
 #[no_mangle]

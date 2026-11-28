@@ -64,10 +64,15 @@ ggxnet pad --remove     take it out again
 ```
 
 `Bin64\pad.ini` holds the only things pads disagree about: which XInput slot the virtual
-pad answers on (`index=auto`, or `0`..`3`), `prefer_hid=1` to prefer the HID read over a
-Steam virtual pad on the same slot, the deadzone, Y inversion, and `trigger_mode` for a
-pad whose single spare axis is one trigger or both. Nothing in the game's code is
-patched: it calls the same four XInput functions and never knows the difference.
+pad answers on (`index=0` by default — Steam Input's virtual pad occupies 0 and 1 and
+this game does not read it, `auto` takes the first free slot instead), the deadzone, Y
+inversion, and `trigger_mode` for a pad whose single spare axis is one trigger or both.
+`log=1` writes what the game is fed to `Bin64\pad.log`, which is the quickest way to
+report a pad that still misbehaves. Stick neutral and the signed/unsigned axis range
+are taken from the pad's own reports, so nothing has to be configured for that.
+
+Nothing in the game's code is patched: it calls the same four XInput functions and never
+knows the difference.
 
 ## Hosting
 

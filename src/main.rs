@@ -455,16 +455,21 @@ fn packed_address(addr: &str) -> Option<String> {
 
 const PAD_INI: &str = "\
 ; GGXNet controller shim. Delete a line to fall back to the default.
-; XInput slot the virtual pad answers on: auto = the first one Windows leaves free.
-index=auto
-; 1 = use the HID read even where XInput already reports a pad (e.g. Steam's virtual one).
-prefer_hid=0
+; XInput slot the virtual pad answers on. Steam Input's virtual pad already uses 0/1
+; and this game does not read it properly, so the HID pad takes 0.
+; Use `auto` to take the first slot Windows leaves free instead.
+index=0
+; 1 = use the HID read even where XInput already reports a pad (only matters for
+; index=auto). 0 = let a real XInput pad on that slot win.
+prefer_hid=1
 deadzone=12
 ; HID Y grows downwards, XInput's grows upwards.
 invert_y=1
 invert_ry=1
 ; auto|combined|left|right - what this pad's single spare axis means.
 trigger_mode=auto
+; 1 = write what the game is fed to pad.log in this folder.
+log=0
 ";
 
 /// Modern controllers: what Windows has, what the shim is doing with it, and the two
@@ -534,8 +539,8 @@ fn cmd_pad(root: &std::path::Path, args: &[String]) -> Result<(), String> {
         for _ in 0..50 {
             let s = reader.snapshot();
             println!(
-                "  lx={:<6} ly={:<6} rx={:<6} ry={:<6} lt={:<3} rt={:<3} buttons=0x{:04x}",
-                s.lx, s.ly, s.rx, s.ry, s.left_trigger, s.right_trigger, s.buttons
+                "  lx={:<6} ly={:<6} rx={:<6} ry={:<6} lt={:<3} rt={:<3} buttons=0x{:04x}  raw={:?}",
+                s.lx, s.ly, s.rx, s.ry, s.left_trigger, s.right_trigger, s.buttons, s.raw
             );
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
