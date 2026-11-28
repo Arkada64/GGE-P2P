@@ -128,6 +128,10 @@ fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
                 Kind::Check => {
                     updates.insert(f.name.to_string(), if form.contains_key(f.name) { "1".into() } else { "0".into() });
                 }
+                // "Use this DLC" is on when the stored DoNotUse flag is absent.
+                Kind::CheckOff => {
+                    updates.insert(f.name.to_string(), if form.contains_key(f.name) { "0".into() } else { "1".into() });
+                }
                 _ => {
                     if let Some(v) = form.get(f.name) {
                         updates.insert(f.name.to_string(), v.clone());
@@ -547,8 +551,10 @@ fn render_field(f: &Field, vars: &netcfg::Vars) -> String {
         format!("<small>{}</small>", esc(f.help))
     };
     let input = match f.kind {
-        Kind::Check => {
-            let on = if cur.trim() == "1" || cur.eq_ignore_ascii_case("true") { " checked" } else { "" };
+        Kind::Check | Kind::CheckOff => {
+            let stored = cur.trim() == "1" || cur.eq_ignore_ascii_case("true");
+            let on = if matches!(f.kind, Kind::CheckOff) { !stored } else { stored };
+            let on = if on { " checked" } else { "" };
             format!("<label class=\"sw\"><input type=\"checkbox\" name=\"{}\"{}><span></span></label>", f.name, on)
         }
         Kind::Choice(opts) => {

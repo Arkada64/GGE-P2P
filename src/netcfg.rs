@@ -12,6 +12,10 @@ pub enum Kind {
     Text,
     Number,
     Check,
+    /// Stored inverted: the switch is on when the config value is 0. The stock
+    /// dedicated server only has `DoNotUse...DLC`, so presenting them as "use this
+    /// DLC" keeps the panel honest without inventing a variable the engine ignores.
+    CheckOff,
     Choice(&'static [(&'static str, &'static str)]),
 }
 
@@ -112,10 +116,10 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         title: "DLC content",
-        blurb: "The server kicks anyone missing the DLC it uses. Turn these off to keep the server vanilla so all clients can join.",
+        blurb: "The server's own switches. On = the DLC's cars, tracks and modes are used; off = vanilla. The server drops anyone who does not own a DLC it is using, so leave off anything not everyone has.",
         fields: &[
-            Field { name: "DoNotUseFMFDLC", label: "Block Full Metal Frenzy", kind: Kind::Check, help: "On = never use FMF cars, tracks or modes." },
-            Field { name: "DoNotUseFMZDLC", label: "Block Full Metal Zombie", kind: Kind::Check, help: "On = never use FMZ content." },
+            Field { name: "DoNotUseFMFDLC", label: "Full Metal Frenzy content", kind: Kind::CheckOff, help: "Stored as DoNotUseFMFDLC, inverted so on means in use." },
+            Field { name: "DoNotUseFMZDLC", label: "Full Metal Zombie content", kind: Kind::CheckOff, help: "Stored as DoNotUseFMZDLC, inverted so on means in use." },
         ],
     },
     Group {

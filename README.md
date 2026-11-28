@@ -43,8 +43,9 @@ folder.
 ## Hosting
 
 1. Run **`Host a game.cmd`**. The settings page opens at `http://127.0.0.1:8099/`.
-2. Set your rules. Optional: fill **Players allowed in**, and tick **Block Full Metal
-   Frenzy / Zombie** if anyone joining does not own those DLCs.
+2. Set your rules. Optional: fill **Players allowed in**, and switch off **Full Metal
+   Frenzy / Zombie content** if anyone joining does not own those DLCs. The switches
+   map straight onto the server's own `DoNotUseFMFDLC` / `DoNotUseFMZDLC` variables.
 3. Press **Go live**. The panel opens the port and shows the address it published, or
    says why it could not. Then start the game: **Multiplayer → CONNECT TO IP →
    `127.0.0.1`**. The invite goes live when the game appears and is withdrawn when you
