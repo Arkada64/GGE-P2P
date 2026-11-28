@@ -47,6 +47,31 @@ anyway**. A window started by double-clicking waits for Enter before it closes, 
 cannot vanish before you have read it. To update, replace the files with the new download
 but keep `root.txt` — that is where your game folder is remembered.
 
+### When Defender calls it a trojan
+
+It happens: Defender removes `ggxnet.exe` as `Trojan:Win32/Bearfoos.B!ml`. The `!ml` suffix
+means a machine-learning guess, not a known payload, and this binary trips it because it is
+unsigned, freshly built and does things that look alarming out of context — it enumerates
+processes, reads the UDP socket table, writes a per-user autostart entry for the joiner
+agent, and loads Valve's `steam_api64.dll` by path. It does not install a service, inject
+into another process, or touch anything outside the game's own config and `Bin64`.
+
+Check what you have, then unblock it:
+
+1. `certutil -hashfile ggxnet.exe SHA256` prints
+   `5808a467ed95feb9476e25b22ac35b0c3be25d3e556ffbbe6eac68ad6f4af9dd` for the build
+   committed with this README. A different hash means a different build, not necessarily
+   a bad one — rebuild from source if you want certainty.
+2. Windows Security → **Virus & threat protection** → **Protection history** → the
+detection → **Actions → Restore** (and *Allow on device*).
+3. **Manage settings → Exclusions → Add → Folder** and pick the folder holding
+   `ggxnet.exe`. Defender will then leave it and the joiner kit alone.
+
+Please also report it as a false positive — **Software developer → incorrectly detected**
+at <https://www.microsoft.com/en-us/wdsi/filesubmission> with that hash. Heuristic
+signatures are fixed from those reports, which is the only way this stops happening for
+everyone else who downloads it.
+
 The optional controller shim (`xinput9_1_0.dll`) is included too, but it is not needed for
 multiplayer: see [Controllers](#controllers-highly-experimental).
 

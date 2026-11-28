@@ -9,6 +9,10 @@ ports, install Rust, or edit any game files.
 * The game installed through Steam, and **Steam running and signed in** as you.
 * The same game version as the host. Steam keeps you updated automatically, so this is
   only a problem if one of you has opted into a beta branch.
+* **Nothing to fear from Windows.** If Defender removes `ggxnet.exe` as
+  `Trojan:Win32/Bearfoos.B!ml`, that is a false positive on an unsigned binary: restore it
+  from Protection history, then add this folder to exclusions. It reads your game folder
+  to find the install and nothing else.
 * **The DLC the host has enabled.** Own it on your own account, or ask them to switch it
   off - otherwise you are disconnected with `DLC required`.
 
