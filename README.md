@@ -31,7 +31,8 @@ no runtime and no Rust, and it does not have to live inside the game folder.
    up the joiner agent, or tell it where the game is installed.
 3. **Host: pick 1.** The first run asks for your game folder
    (`...\steamapps\common\GasGuzzlersExtreme`, the one containing `Bin64`) and remembers it
-   in `root.txt`, so it never asks again; the settings panel then opens at
+   in `root.txt`, so it never asks again — it offers the folder it found, so Enter is
+   enough. Change it later with `ggxnet.exe root --ask`. The settings panel then opens at
    `http://127.0.0.1:8099/`. Set your rules, press **Go live**, start GasGuzzlers and pick
    **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
 4. **Invite.** Leave the game open: the invite is published while GasGuzzlers is running
@@ -185,7 +186,7 @@ Known limits, stated plainly:
 
 ```
 ggxnet                                                  no arguments: the menu
-ggxnet root    [DIR]                                    remember/print the game folder
+ggxnet root    [DIR] [--ask]                            remember/print/ask the game folder
 ggxnet panel   [--root DIR] [--port 8099] [--no-open]   settings panel
 ggxnet verify                                           prove everything testable alone
 ggxnet host    [--server-port 3555]                     host-side tunnel

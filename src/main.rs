@@ -53,7 +53,7 @@ fn main() {
         Ok(r) => r,
         Err(e) => {
             if NEEDS_ROOT.contains(&cmd.as_str()) || needs_steam {
-                match ask_root() {
+                match ask_root(None) {
                     Some(p) => p,
                     None => {
                         eprintln!("{e}");
@@ -69,9 +69,18 @@ fn main() {
         }
     };
 
+    // Double-clicked and never told where the game is: confirm it once, even when the exe
+    // found the folder by walking up from itself, so a first run is never a silent guess.
+    // Enter keeps what it found, so this costs one keystroke.
+    let root = if wait_at_end && netcfg::saved_root().is_none() {
+        ask_root(Some(&root)).unwrap_or(root)
+    } else {
+        root
+    };
+
     let result = match cmd.as_str() {
-        "root" => match args.get(1) {
-            Some(p) => match netcfg::save_root(std::path::Path::new(p)) {
+        "root" => match args.get(1).map(|a| a.as_str()) {
+            Some(p) if !p.starts_with("--") => match netcfg::save_root(std::path::Path::new(p)) {
                 Ok(abs) => {
                     println!("game folder set to {}", abs.display());
                     println!("no arguments are needed from now on");
@@ -79,23 +88,31 @@ fn main() {
                 }
                 Err(e) => Err(e),
             },
-            None => match netcfg::saved_root() {
-                Some(p) => {
-                    println!("game folder: {}", p.display());
-                    println!(
-                        "  change it with: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
-                    );
+            _ => {
+                // `--ask` is how you see and change the folder when the exe already sits
+                // inside the install, where detection would answer without asking.
+                let current = netcfg::saved_root();
+                if let Some(c) = &current {
+                    println!("game folder: {}", c.display());
+                }
+                if has(&args, "--ask") || current.is_none() {
+                    match ask_root(current.as_deref()) {
+                        Some(_) => Ok(()),
+                        None if current.is_some() => {
+                            println!("  not changed: there is no console to ask on");
+                            Ok(())
+                        }
+                        None => Err(
+                            "no game folder remembered.\n       \
+                             Run: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
+                                .into(),
+                        ),
+                    }
+                } else {
+                    println!("  change it with: ggxnet root --ask");
                     Ok(())
                 }
-                None => match ask_root() {
-                    Some(_) => Ok(()),
-                    None => Err(
-                        "no game folder remembered.\n       \
-                         Run: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
-                            .into(),
-                    ),
-                },
-            },
+            }
         },
         "panel" => {
             let port: u16 = flag(&args, "--port").and_then(|v| v.parse().ok()).unwrap_or(8099);
@@ -286,15 +303,16 @@ fn menu() -> Option<Vec<String>> {
             "3" => {
                 return Some(vec!["agent".into(), "--install".into(), "--start".into()])
             }
-            "4" => return Some(vec!["root".into()]),
+            "4" => return Some(vec!["root".into(), "--ask".into()]),
             "q" | "Q" => return None,
             other => println!("  not a choice: {other}"),
         }
     }
 }
 
-/// First run, or an install that moved: ask once and remember the answer.
-fn ask_root() -> Option<PathBuf> {
+/// First run, or an install that moved: ask once and remember the answer. With a
+/// `current` folder, Enter keeps it instead of cancelling.
+fn ask_root(current: Option<&std::path::Path>) -> Option<PathBuf> {
     if !console_attached() {
         return None;
     }
@@ -302,11 +320,19 @@ fn ask_root() -> Option<PathBuf> {
     println!("Where is GasGuzzlers Extreme installed?");
     println!("  Steam -> right click the game -> Manage -> Browse local files");
     println!("  (the folder that contains Bin64)");
+    if let Some(c) = current {
+        println!("  now: {}", c.display());
+    }
+    let prompt = if current.is_some() {
+        "\nFolder path (Enter keeps the current one): "
+    } else {
+        "\nFolder path (Enter to cancel): "
+    };
     loop {
-        let line = read_line("\nFolder path (Enter to cancel): ")?;
+        let line = read_line(prompt)?;
         let path = line.trim().trim_matches('"');
         if path.is_empty() {
-            return None;
+            return current.map(|c| c.to_path_buf());
         }
         match netcfg::save_root(std::path::Path::new(path)) {
             Ok(saved) => {
