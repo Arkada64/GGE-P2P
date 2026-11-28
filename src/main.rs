@@ -42,6 +42,7 @@ fn main() {
         }
         "host" => run_host(&root, &args),
         "join" => run_join(&root, &args),
+        "agent" => run_agent(&root, &args),
         "selftest" => match tunnel::selftest() {
             Ok(msg) => Ok(println!("{msg}")),
             Err(e) => Err(e),
@@ -344,6 +345,13 @@ fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
 /// Extreme. Removes the need to type or share a SteamID64 at all.
 fn auto_peer(root: &std::path::Path) -> Result<u64, String> {
     let s = steam::Steam::init(None, root)?;
+    let peer = pick_host(&s)?;
+    Ok(peer)
+}
+
+/// Whoever on the friend list is running the game right now. Shared by `--auto` and
+/// the resident agent, which learns the host only when the game asks for one.
+fn pick_host(s: &steam::Steam) -> Result<u64, String> {
     let list = s.friends()?;
     let hosting: Vec<&steam::Friend> =
         list.iter().filter(|f| f.app == steam::GAME_APPID).collect();
@@ -362,6 +370,169 @@ fn auto_peer(root: &std::path::Path) -> Result<u64, String> {
                 msg.push_str(&format!("  {:<20} {}\n", f.name, f.id));
             }
             Err(msg)
+        }
+    }
+}
+
+/// Resident joiner: no arguments, no window, nothing to type.
+///
+/// It binds the port the game expects, then waits. When the game actually tries to
+/// connect — by clicking Join Game or typing the loopback address — the first packet
+/// tells us something wants in, and only then do we ask Steam who is hosting. So the
+/// host never has to be configured ahead of time.
+/// `HKCU\...\Run` entry so the agent is simply running, with no shortcut to maintain.
+#[allow(non_snake_case)]
+mod run_key {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegCreateKeyExW(
+            hkey: isize,
+            sub: *const u16,
+            reserved: u32,
+            class: *const u16,
+            options: u32,
+            sam: u32,
+            sa: *const u16,
+            out: *mut isize,
+            disposition: *mut u32,
+        ) -> i32;
+        fn RegSetValueExW(hkey: isize, name: *const u16, reserved: u32, ty: u32, data: *const u8, len: u32) -> i32;
+        fn RegDeleteValueW(hkey: isize, name: *const u16) -> i32;
+        fn RegCloseKey(hkey: isize) -> i32;
+    }
+
+    const HKCU: isize = -2147483647isize; // 0x80000001
+    const KEY_SET_VALUE: u32 = 0x0002;
+    const REG_SZ: u32 = 1;
+    const SUB: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const NAME: &str = "GGEP2P";
+
+    fn wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    pub fn set(command: &str) -> Result<(), String> {
+        unsafe {
+            let sub = wide(SUB);
+            let mut hkey: isize = 0;
+            let rc = RegCreateKeyExW(
+                HKCU, sub.as_ptr(), 0, std::ptr::null(), 0, KEY_SET_VALUE,
+                std::ptr::null(), &mut hkey, std::ptr::null_mut(),
+            );
+            if rc != 0 {
+                return Err(format!("cannot open the Run key (code {rc})"));
+            }
+            let name = wide(NAME);
+            let mut data: Vec<u8> = Vec::new();
+            for u in command.encode_utf16() {
+                data.extend_from_slice(&u.to_le_bytes());
+            }
+            data.extend_from_slice(&[0, 0]);
+            let rc = RegSetValueExW(hkey, name.as_ptr(), 0, REG_SZ, data.as_ptr(), data.len() as u32);
+            RegCloseKey(hkey);
+            if rc != 0 {
+                return Err(format!("cannot write the Run value (code {rc})"));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn remove() -> Result<(), String> {
+        unsafe {
+            let sub = wide(SUB);
+            let mut hkey: isize = 0;
+            let rc = RegCreateKeyExW(
+                HKCU, sub.as_ptr(), 0, std::ptr::null(), 0, KEY_SET_VALUE,
+                std::ptr::null(), &mut hkey, std::ptr::null_mut(),
+            );
+            if rc != 0 {
+                return Err(format!("cannot open the Run key (code {rc})"));
+            }
+            let name = wide(NAME);
+            let rc = RegDeleteValueW(hkey, name.as_ptr());
+            RegCloseKey(hkey);
+            if rc != 0 {
+                return Err(format!("nothing to remove (code {rc})"));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn run_agent(root: &std::path::Path, args: &[String]) -> Result<(), String> {
+    if has(args, "--install") || has(args, "--uninstall") {
+        let r = if has(args, "--install") {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            run_key::set(&format!("\"{}\" agent", exe.display()))
+        } else {
+            run_key::remove()
+        };
+        return match r {
+            Ok(()) => {
+                println!(
+                    "[agent] {}",
+                    if has(args, "--install") {
+                        "will start with Windows from now on"
+                    } else {
+                        "will no longer start with Windows"
+                    }
+                );
+                Ok(())
+            }
+            Err(e) => Err(e),
+        };
+    }
+
+    let port: u16 = flag(args, "--local-port").and_then(|v| v.parse().ok()).unwrap_or(3555);
+    let sock = std::net::UdpSocket::bind(("127.0.0.1", port))
+        .map_err(|e| format!("could not bind 127.0.0.1:{port}: {e}"))?;
+    sock.set_read_timeout(Some(std::time::Duration::from_millis(250))).ok();
+    println!("[agent] ready on 127.0.0.1:{port}; waiting for the game");
+
+    let mut steam: Option<steam::Steam> = None;
+    let mut buf = [0u8; 2048];
+    loop {
+        match sock.recv_from(&mut buf) {
+            Ok((n, src)) => {
+                println!("[agent] the game asked for a host (from {src})");
+                if steam.is_none() {
+                    match steam::Steam::init(None, root) {
+                        Ok(s) => steam = Some(s),
+                        Err(e) => {
+                            println!("[agent] {e}");
+                            continue;
+                        }
+                    }
+                }
+                match pick_host(steam.as_ref().unwrap()) {
+                    Ok(peer) => {
+                        let s = steam.take().unwrap();
+                        println!("[steam] online as {} via {}", s.steam_id(), s.backend());
+                        if std::env::var_os("GGX_NO_GUARD").is_none() {
+                            install_console_guard();
+                        }
+                        let link: std::sync::Arc<dyn tunnel::Link> =
+                            std::sync::Arc::new(tunnel::SteamLink::new(s));
+                        return joinlink::serve(
+                            sock,
+                            link,
+                            peer,
+                            Some(src),
+                            Some(buf[..n].to_vec()),
+                            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                        )
+                        .map_err(|e| format!("agent tunnel: {e}"));
+                    }
+                    Err(e) => println!("[agent] {e}"),
+                }
+            }
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(e) => return Err(e.to_string()),
         }
     }
 }

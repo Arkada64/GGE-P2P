@@ -135,6 +135,12 @@ fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
                 redirect(&mut s, &format!("/?note={}", urlencode(&m)))?;
                 return Ok(());
             }
+            "go" => {
+                let a = start_server(&app);
+                let b = start_tunnel(&app);
+                redirect(&mut s, &format!("/?note={}", urlencode(&format!("{a} {b}"))))?;
+                return Ok(());
+            }
             "stop" => {
                 stop_all(&app);
                 redirect(&mut s, "/?note=Stopped%20the%20server%20and%20tunnel.")?;
@@ -250,7 +256,16 @@ fn start_server(app: &App) -> String {
     if !exe.is_file() {
         return format!("Missing {}", exe.display());
     }
-    match Command::new(&exe).current_dir(&bin).spawn() {
+    // Started outside Steam, the server has to be told which app it is. Without this
+    // its Steam context never initialises: no DLC check, no client auth, and it shuts
+    // itself down within a couple of minutes - which players see as being kicked.
+    let appid = bin.join("steam_appid.txt");
+    if !appid.is_file() {
+        let _ = std::fs::write(&appid, format!("{}\n", crate::steam::GAME_APPID));
+    }
+    use std::os::windows::process::CommandExt;
+    // No console window: the panel is the only surface a player should ever see.
+    match Command::new(&exe).current_dir(&bin).creation_flags(0x0800_0000).spawn() {
         Ok(c) => {
             *guard = Some(c);
             "Dedicated server started.".into()
@@ -270,7 +285,9 @@ fn start_tunnel(app: &App) -> String {
     let log = app.root.join("GGXNet").join("tunnel.log");
     let _ = std::fs::create_dir_all(app.root.join("GGXNet"));
     let out = std::fs::File::create(&log).ok();
+    use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(exe);
+    cmd.creation_flags(0x0800_0000);
     cmd.arg("host").arg("--root").arg(&app.root).arg("--steam");
     let ids: Vec<String> = peers(&app.root)
         .split(',')
@@ -436,9 +453,8 @@ ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3
 <form method="post">
 {groups}
 <div class="card actions">
-<button class="primary" name="then" value="save">Save settings</button>
-<button name="then" value="server">Start dedicated server</button>
-<button name="then" value="tunnel">Start tunnel</button>
+<button class="primary" name="then" value="go">Go live</button>
+<button name="then" value="save">Save settings</button>
 <button name="then" value="stop">Stop</button>
 </div>
 </form>
@@ -448,9 +464,9 @@ ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3
 <p style="margin:6px 0 14px">{steam}</p>
 <h2>Friends join with</h2>
 <ol>
-<li>Start the tunnel here, then send them your SteamID64 above.</li>
-<li>They run <code>ggxnet join --peer &lt;your id&gt;</code>.</li>
-<li>In game: <b>Multiplayer &rarr; CONNECT TO IP &rarr; 127.0.0.1</b>.</li>
+<li>They run <code>ggxnet agent</code> once - it can start with Windows.</li>
+<li>They click <b>Join Game</b> next to your name in Steam.</li>
+<li>If that misses: <b>Multiplayer &rarr; CONNECT TO IP &rarr; 127.0.0.1</b>.</li>
 </ol>
 <p style="margin:12px 0 0;color:var(--mut);font-size:13px">Game port <code>{port}</code>. No router or port-forward changes are needed.</p>
 </section></aside></div></body></html>"#,

@@ -12,29 +12,33 @@ ports, install Rust, or edit any game files.
 * **The DLC the host has enabled.** Own it on your own account, or ask them to switch it
   off - otherwise you are disconnected with `DLC required`.
 
-## Install
+## Set up once
 
 1. Put this folder inside your GasGuzzlers Extreme install, next to `Bin64`.
    (`Steam -> right click the game -> Manage -> Browse local files` opens it.)
-2. Leave the game **closed** for now.
+2. Double-click **`Install Agent.cmd`** and press a key when it finishes.
+
+That is the whole setup. It is a per-user setting, so no admin rights, and it takes
+effect immediately as well as at every future login.
 
 Nothing is overwritten. The only file it may create is `steam_appid.txt`, which just
 tells Steam's API which app this is.
 
 ## Join
 
-1. Double-click `Join.cmd`.
-2. **Press Enter** to connect to whichever Steam friend is hosting right now, or paste
-the host's **SteamID64** (a 17-digit number they send you) if they are not on your
-friends list.
-3. Leave the window open. With automatic discovery it prints something like:
+1. Your friend hosts. You can see their game in your Steam friends list.
+2. Click **Join Game** next to their name.
+3. That is it — the game opens and connects. The agent was already listening, so it
+   picks up the attempt and bridges it to your friend.
 
-   ```
-   [join] auto: Arkada is hosting
-   [join] host peer 76561198439830025; the game can now connect to 127.0.0.1:3555
-   ```
+If Steam's button does not appear, or the game asks for an address:
+**Multiplayer → CONNECT TO IP → `127.0.0.1`**. Same result, the agent handles both.
 
-   Otherwise it prints:
+## If you would rather not install the agent
+
+Double-click `Join.cmd` instead, and leave its window open while you play. Press Enter
+to connect to whichever Steam friend is hosting, or paste a SteamID64. It prints
+the same information:
 
    ```
    [join] host peer 7656119...; the game can now connect to 127.0.0.1:3555

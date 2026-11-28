@@ -35,12 +35,20 @@ Nothing in the game install is modified. The only write is
 
 ## Joining
 
-Run `Join.cmd`. Press Enter and it connects to whichever Steam friend is currently in
-GasGuzzlers Extreme, or paste the host's SteamID64 instead. Then **CONNECT TO IP ->
-`127.0.0.1`**.
+Run `ggxnet agent` once and leave it resident:
 
-Automatic discovery only works between Steam friends — for a public server, use the
-SteamID64 or the UDP transport. Or by hand:
+```
+ggxnet agent                 # binds 127.0.0.1:3555 and waits
+```
+
+It sits idle until the game actually asks for a host, then resolves whoever is hosting
+from the Steam friend list and bridges the session. Nothing is configured in advance,
+so the player just clicks **Join Game** next to your name in Steam — the game publishes
+its own lobby, so that path exists without any help from us. **CONNECT TO IP ->
+`127.0.0.1`** works identically as a fallback.
+
+`Join.cmd` still exists for a one-off join without the resident agent, and
+`ggxnet join --peer <steamid64>` for a public session where you are not Steam friends.
 
 ```
 ggxnet.exe join --peer 76561198439830025 --root ..
@@ -65,6 +73,7 @@ ggxnet verify                                           prove everything testabl
 ggxnet host    [--allow id,id] [--server-port 3555]     host-side tunnel
 ggxnet join    --peer <steamid64> [--local-port 3555]   join-side tunnel
 ggxnet join    --auto [--local-port 3555]               join the friend who is in game
+ggxnet agent   [--local-port 3555]                      resident joiner: waits, then joins
 ggxnet friends                                          who on your list is in game
 ggxnet host --transport udp --bind 127.0.0.1:3558 --server-port 3555
 ggxnet join --transport udp --connect 127.0.0.1:3558 --local-port 3555

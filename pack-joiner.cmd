@@ -17,6 +17,8 @@ mkdir "%OUT%" || goto :failed
 
 copy /Y "ggxnet.exe" "%OUT%\" >nul || goto :failed
 copy /Y "Join.cmd"   "%OUT%\" >nul || goto :failed
+copy /Y "Install Agent.cmd"   "%OUT%\" >nul || goto :failed
+copy /Y "Uninstall Agent.cmd" "%OUT%\" >nul || goto :failed
 copy /Y "JOINING.md" "%OUT%\README.md" >nul || goto :failed
 
 if exist "native\steam_api64.dll" (
