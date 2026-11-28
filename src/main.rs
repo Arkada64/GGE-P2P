@@ -47,7 +47,9 @@ fn main() {
 
     // Only these actually read or write the install. Everything else (the joiner
     // agent, discovery, install/uninstall) must work from any folder.
-    const NEEDS_ROOT: &[&str] = &["launch", "panel", "host", "vars", "verify", "pad"];
+    const NEEDS_ROOT: &[&str] = &[
+        "launch", "panel", "host", "vars", "verify", "pad", "stop",
+    ];
     // Joining and the agent still have to find the appid, so they need the install too
     // unless they are handed a raw UDP endpoint.
     let needs_steam = (cmd == "join" || cmd == "agent")
@@ -123,6 +125,10 @@ fn main() {
             }
         },
         "launch" | "panel" => launcher::serve(&root),
+        "stop" => {
+            println!("{}", launcher::stop());
+            Ok(())
+        }
         "host" => run_host(&root, &args),
         "join" => run_join(&root, &args),
         "agent" => run_agent(&root, &args),
@@ -255,6 +261,7 @@ fn main() {
             println!("  host [--server-port 3555]               host-side tunnel only");
             println!("  join --auto | join --peer <steamid64>  join as a client");
             println!("  agent --install [--start] | --uninstall");
+            println!("  stop                                   stop server/launcher left running");
             println!("  root [DIR] | pack | vars | verify | pad | selftest | steamid | friends");
             Ok(())
         }
@@ -304,6 +311,7 @@ fn menu_header() {
     println!("  3) Joiner only: set up the agent so Join Game in Steam works");
     println!("     (only needed when the host's router would not open a port)");
     println!("  4) Tell it where the game is installed");
+    println!("  5) Stop a server that is still running");
     println!("  q) Quit");
     println!();
     println!("  Option 3 is for the guest, never the host: a host only needs this menu.");
@@ -327,6 +335,7 @@ fn menu() -> Option<Vec<String>> {
                 ask_root(current.as_deref());
                 menu_header();
             }
+            "5" => return Some(vec!["stop".into()]),
             "q" | "Q" => return None,
             other => println!("  not a choice: {other}"),
         }

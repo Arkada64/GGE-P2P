@@ -16,6 +16,7 @@
 use std::ffi::c_void;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use crate::netcfg;
@@ -29,6 +30,11 @@ const POLL: Duration = Duration::from_millis(900);
 /// How long "no server, no launcher" has to last before this stops hosting.
 const QUIET_TICKS: u32 = 15;
 
+/// The processes this window is responsible for. The launcher hands the server to
+/// Windows and walks away, so without this a server outlives everything that started it.
+static OWNED_SERVER: AtomicU32 = AtomicU32::new(0);
+static OWNED_TUNNEL: AtomicU32 = AtomicU32::new(0);
+
 pub fn serve(root: &Path) -> Result<(), String> {
     let bin = root.join("Bin64");
     let launcher = bin.join(LAUNCHER);
@@ -39,14 +45,32 @@ pub fn serve(root: &Path) -> Result<(), String> {
     // context never initialises and it shuts itself down after a couple of minutes.
     ensure_appid(&bin);
 
-    println!("Opening the GasGuzzlers server launcher.");
-    println!("  Set the rules there and press Start.");
-    println!("  Leave this window open: it carries joiners while your game is open.");
+    install_ctrl_handler();
 
-    let mut ui = Command::new(&launcher)
-        .current_dir(&bin)
-        .spawn()
-        .map_err(|e| format!("could not open the launcher: {e}"))?;
+    // A server that is already up owns the port, so a second one can only fail to bind
+    // and die. Carry the one that is running instead of adding another.
+    let mut owned: Option<u32> = None;
+    let fresh;
+    let mut ui = match find_process(SERVER) {
+        Some(pid) => {
+            fresh = false;
+            println!("[host] a server is already running (PID {pid}) - carrying that one");
+            println!("  stop it first if you want to start over: ggxnet stop");
+            None
+        }
+        None => {
+            fresh = true;
+            println!("Opening the GasGuzzlers server launcher.");
+            println!("  Set the rules there and press Start.");
+            println!("  Leave this window open: it carries joiners while your game is open.");
+            Some(
+                Command::new(&launcher)
+                    .current_dir(&bin)
+                    .spawn()
+                    .map_err(|e| format!("could not open the launcher: {e}"))?,
+            )
+        }
+    };
 
     let mut tunnel: Option<Child> = None;
     let mut quiet = 0u32;
@@ -66,6 +90,12 @@ pub fn serve(root: &Path) -> Result<(), String> {
 
         let server = find_process(SERVER);
         let game = find_process(GAME);
+        if fresh && owned.is_none() {
+            if let Some(pid) = server {
+                owned = Some(pid);
+                OWNED_SERVER.store(pid, Ordering::SeqCst);
+            }
+        }
 
         match (server, game) {
             (None, _) => stop_tunnel(&mut tunnel, "server stopped - tunnel closed, invite withdrawn"),
@@ -93,7 +123,10 @@ pub fn serve(root: &Path) -> Result<(), String> {
         // failure and exits; the server it spawned keeps running), so its exit alone
         // means nothing. Stay as long as a server exists, and only stop after a quiet
         // spell with neither.
-        let launcher_gone = matches!(ui.try_wait(), Ok(Some(_)));
+        let launcher_gone = match ui.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+            None => true,
+        };
         quiet = if server.is_none() { quiet + 1 } else { 0 };
         if launcher_gone && quiet >= QUIET_TICKS {
             break;
@@ -101,7 +134,85 @@ pub fn serve(root: &Path) -> Result<(), String> {
         std::thread::sleep(POLL);
     }
     stop_tunnel(&mut tunnel, "stopped");
+    OWNED_TUNNEL.store(0, Ordering::SeqCst);
+    if let Some(pid) = owned.take() {
+        if terminate(pid) {
+            println!("[host] server stopped - nothing left running in the background");
+        }
+        OWNED_SERVER.store(0, Ordering::SeqCst);
+    }
     Ok(())
+}
+
+/// Kill a process this tool started. Nothing here needs elevation: they are our own
+/// children's siblings, owned by the same user.
+fn terminate(pid: u32) -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn TerminateProcess(handle: isize, code: u32) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle == 0 {
+            return false;
+        }
+        let ok = TerminateProcess(handle, 1) != 0;
+        CloseHandle(handle);
+        ok
+    }
+}
+
+/// Closing the black window, or Ctrl-C in it, is how people stop hosting. Windows does
+/// not take the detached server along, so take it down here on the way out.
+fn install_ctrl_handler() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+
+    unsafe extern "system" fn on_ctrl(_event: u32) -> i32 {
+        let server = OWNED_SERVER.swap(0, Ordering::SeqCst);
+        if server != 0 {
+            terminate(server);
+        }
+        let tunnel = OWNED_TUNNEL.swap(0, Ordering::SeqCst);
+        if tunnel != 0 {
+            terminate(tunnel);
+        }
+        0
+    }
+
+    unsafe {
+        SetConsoleCtrlHandler(Some(on_ctrl), 1);
+    }
+}
+
+/// `ggxnet stop`: clear out hosting processes left behind by an earlier run.
+///
+/// The launcher starts the server detached, so closing the launcher, this window or a
+/// crash all leave it running, holding the port. This is the way back to a clean slate.
+pub fn stop() -> String {
+    let mut done = Vec::new();
+    for image in [SERVER, LAUNCHER] {
+        if let Some(pid) = find_process(image) {
+            if terminate(pid) {
+                done.push(format!("stopped {image} (PID {pid})"));
+            } else {
+                done.push(format!("could not stop {image} (PID {pid})"));
+            }
+        }
+    }
+    if done.is_empty() {
+        "nothing to stop: no server or launcher is running".to_string()
+    } else {
+        done.join("\n")
+    }
 }
 
 fn start_tunnel(root: &Path, server_pid: u32) -> Result<Child, String> {
@@ -115,6 +226,7 @@ fn start_tunnel(root: &Path, server_pid: u32) -> Result<Child, String> {
         None => println!("[host] server on port {port}. {}", report.advice()),
     }
     let child = spawn_tunnel(root, port, announce.as_deref())?;
+    OWNED_TUNNEL.store(child.id(), Ordering::SeqCst);
     println!("[host] tunnel up - friends can join while your game is open");
     Ok(child)
 }
