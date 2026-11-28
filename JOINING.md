@@ -24,8 +24,17 @@ tells Steam's API which app this is.
 ## Join
 
 1. Double-click `Join.cmd`.
-2. Paste the host's **SteamID64** when asked — a 17-digit number the host sends you.
-3. Leave the window open. It prints:
+2. **Press Enter** to connect to whichever Steam friend is hosting right now, or paste
+the host's **SteamID64** (a 17-digit number they send you) if they are not on your
+friends list.
+3. Leave the window open. With automatic discovery it prints something like:
+
+   ```
+   [join] auto: Arkada is hosting
+   [join] host peer 76561198439830025; the game can now connect to 127.0.0.1:3555
+   ```
+
+   Otherwise it prints:
 
    ```
    [join] host peer 7656119...; the game can now connect to 127.0.0.1:3555
@@ -45,7 +54,9 @@ closing it drops your connection.
 | `Steam init failed` / `not logged on` | Steam is not running, or it is running as a different Windows user. Start Steam, sign in, try again. |
 | `DLC required` in game | The host is using DLC content you do not own. Ask them to enable **Block Full Metal Frenzy** / **Block Full Metal Zombie** in their panel. |
 | Kicked immediately, or `WRONG_VERSION` | Your game build differs from the host's. Verify files in Steam, or match their beta branch setting. |
-| Tunnel starts, game cannot connect | Check the host has their tunnel running too, and that you pasted the right 17-digit SteamID64. |
+| `no Steam friend is hosting` | Enter was pressed but nobody on your friends list is in the game. Get the host's SteamID64 and paste it instead, or have them start the tunnel first. |
+| `several friends are in game` | More than one is hosting. Rerun and paste the SteamID64 of the one you want. |
+| Tunnel starts, game cannot connect | Check the host has their tunnel running too, and that the SteamID64 is the right one. |
 
 ## If the host asks you for your SteamID
 

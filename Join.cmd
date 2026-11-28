@@ -15,20 +15,24 @@ echo   -------------------------------------------
 echo   * Steam must be running and signed in.
 echo   * You need any DLC the host's server is using.
 echo.
+echo   Press Enter and it connects to whichever Steam friend is
+echo   hosting right now, or paste their SteamID64.
+echo.
 
 set "PEER="
-set /p PEER=Host SteamID64 ^(17 digits^): 
-if "%PEER%"=="" (
-  echo No SteamID64 given - nothing to do.
-  pause
-  exit /b 1
-)
+set /p PEER=SteamID64 ^(Enter = find a hosting friend^): 
 
 echo.
 echo Keep this window open while you play.
 echo In game: Multiplayer - CONNECT TO IP - 127.0.0.1
 echo.
-ggxnet.exe join --peer %PEER%
+
+if "%PEER%"=="" (
+  ggxnet.exe join --auto
+) else (
+  ggxnet.exe join --peer %PEER%
+)
+
 echo.
 echo Tunnel closed.
 pause

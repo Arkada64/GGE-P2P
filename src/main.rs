@@ -82,6 +82,27 @@ fn main() {
             }
             Ok(())
         }
+        "friends" => match steam::Steam::init(None, &root) {
+            Ok(s) => match s.friends() {
+              Ok(list) => {
+                let hosting = list.iter().filter(|f| f.app == steam::GAME_APPID).count();
+                println!("{} friend(s); {} in GasGuzzlers Extreme now", list.len(), hosting);
+                for f in &list {
+                    let tag = if f.app == steam::GAME_APPID {
+                        "   <-- in game, joinable"
+                    } else if f.app != 0 {
+                        "   (in another game)"
+                    } else {
+                        ""
+                    };
+                    println!("  {:<20} {}{}", f.name, f.id, tag);
+                }
+                Ok(())
+              }
+              Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        },
         "steamid" => match steam::Steam::init(None, &root) {
             Ok(s) => {
                 println!("Steam OK - SteamID64 {}", s.steam_id());
@@ -319,12 +340,42 @@ fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
     tunnel::run_host(link, addr, allow, stop).map_err(|e| format!("host tunnel: {e}"))
 }
 
+/// Resolve the host from the Steam friend list: whoever is currently in GasGuzzlers
+/// Extreme. Removes the need to type or share a SteamID64 at all.
+fn auto_peer(root: &std::path::Path) -> Result<u64, String> {
+    let s = steam::Steam::init(None, root)?;
+    let list = s.friends()?;
+    let hosting: Vec<&steam::Friend> =
+        list.iter().filter(|f| f.app == steam::GAME_APPID).collect();
+    match hosting.len() {
+        1 => {
+            let f = hosting[0];
+            println!("[join] auto: {} is hosting", f.name);
+            Ok(f.id)
+        }
+        0 => Err("no Steam friend is hosting GasGuzzlers Extreme right now.\n       \
+                  Ask them to start the tunnel, or pass their SteamID64 with --peer."
+            .into()),
+        _ => {
+            let mut msg = String::from("several friends are in game; pick one with --peer:\n");
+            for f in &hosting {
+                msg.push_str(&format!("  {:<20} {}\n", f.name, f.id));
+            }
+            Err(msg)
+        }
+    }
+}
+
 fn run_join(root: &std::path::Path, args: &[String]) -> Result<(), String> {
     // Over UDP the remote is fixed by --connect, so no peer id is needed.
-    let peer: u64 = match flag(args, "--peer") {
-        Some(v) => v.trim().parse().map_err(|_| "--peer must be a numeric SteamID64")?,
-        None if transport_of(args) == "udp" => 1,
-        None => return Err("join needs --peer <host steamid64>".into()),
+    let peer: u64 = if has(args, "--auto") {
+        auto_peer(root)?
+    } else {
+        match flag(args, "--peer") {
+            Some(v) => v.trim().parse().map_err(|_| "--peer must be a numeric SteamID64")?,
+            None if transport_of(args) == "udp" => 1,
+            None => return Err("join needs --peer <host steamid64>, or --auto".into()),
+        }
     };
     let local: u16 = flag(args, "--local-port").and_then(|v| v.parse().ok()).unwrap_or(3555);
     let link = build_link(root, args)?;

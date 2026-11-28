@@ -35,8 +35,12 @@ Nothing in the game install is modified. The only write is
 
 ## Joining
 
-Run `Join.cmd`, paste the host's SteamID64, then **CONNECT TO IP -> `127.0.0.1`**.
-Or by hand:
+Run `Join.cmd`. Press Enter and it connects to whichever Steam friend is currently in
+GasGuzzlers Extreme, or paste the host's SteamID64 instead. Then **CONNECT TO IP ->
+`127.0.0.1`**.
+
+Automatic discovery only works between Steam friends — for a public server, use the
+SteamID64 or the UDP transport. Or by hand:
 
 ```
 ggxnet.exe join --peer 76561198439830025 --root ..
@@ -60,6 +64,8 @@ ggxnet panel   [--root DIR] [--port 8099] [--no-open]   settings panel
 ggxnet verify                                           prove everything testable alone
 ggxnet host    [--allow id,id] [--server-port 3555]     host-side tunnel
 ggxnet join    --peer <steamid64> [--local-port 3555]   join-side tunnel
+ggxnet join    --auto [--local-port 3555]               join the friend who is in game
+ggxnet friends                                          who on your list is in game
 ggxnet host --transport udp --bind 127.0.0.1:3558 --server-port 3555
 ggxnet join --transport udp --connect 127.0.0.1:3558 --local-port 3555
 ggxnet selftest                                         relay engine only

@@ -42,6 +42,46 @@ const MAX_UNRELIABLE: usize = 1200;
 
 pub type PeerId = u64;
 
+/// App id of GasGuzzlers Extreme, used to spot a friend who is already in game.
+pub const GAME_APPID: u32 = 243800;
+
+const EFRIEND_IMMEDIATE: i32 = 0x04;
+
+/// `FriendGameInfo_t`. `game_id` is a `CGameID`; the low 24 bits are the app id.
+#[repr(C)]
+#[derive(Default)]
+struct FriendGameInfo {
+    game_id: u64,
+    game_ip: u32,
+    game_port: u16,
+    query_port: u16,
+    lobby: u64,
+}
+
+type FriendCountFn = unsafe extern "system" fn(*mut c_void, i32) -> i32;
+type FriendByIndexFn = unsafe extern "system" fn(*mut c_void, i32, i32) -> u64;
+type FriendNameFn = unsafe extern "system" fn(*mut c_void, u64) -> *const c_char;
+type FriendPlayedFn =
+    unsafe extern "system" fn(*mut c_void, u64, *mut FriendGameInfo) -> i32;
+
+/// Friend-list access. Only resolvable on the modern SDK: the 2013 DLL exposes no
+/// flat `ISteamFriends_*` entry points.
+struct Friends {
+    iface: *mut c_void,
+    count: FriendCountFn,
+    by_index: FriendByIndexFn,
+    name: FriendNameFn,
+    played: Option<FriendPlayedFn>,
+}
+
+#[derive(Clone)]
+pub struct Friend {
+    pub id: u64,
+    pub name: String,
+    /// App the friend is running right now, 0 if not in a game.
+    pub app: u32,
+}
+
 enum Api {
     /// Modern flat exports; no interface pointer needed beyond `iface`.
     Flat { send: SendFn, avail: AvailFn, read: ReadFn, accept: AcceptFn },
@@ -57,6 +97,7 @@ pub struct Steam {
     relay: Option<RelayFn>,
     run_callbacks: RunCallbacksFn,
     steam_id: u64,
+    friends: Option<Friends>,
     pub dll: PathBuf,
 }
 
@@ -73,6 +114,42 @@ impl Steam {
             Api::Flat { .. } => "flat (modern SDK)",
             Api::Vtable { .. } => "vtable (2013 SDK)",
         }
+    }
+
+    /// Everyone on the local account's friend list, with the app each is running.
+    /// `CSteamID` is returned in RAX by this build (verified: the hidden-pointer
+    /// convention crashes), so `GetFriendByIndex` is declared as returning `u64`.
+    pub fn friends(&self) -> Result<Vec<Friend>, String> {
+        let f = self.friends.as_ref().ok_or_else(|| {
+            "friend lookup needs the modern SDK (native/steam_api64.dll); \
+             pass --peer <steamid64> instead"
+                .to_string()
+        })?;
+        let mut out = Vec::new();
+        unsafe {
+            let n = (f.count)(f.iface, EFRIEND_IMMEDIATE);
+            for i in 0..n {
+                let id = (f.by_index)(f.iface, i, EFRIEND_IMMEDIATE);
+                if id == 0 {
+                    continue;
+                }
+                let p = (f.name)(f.iface, id);
+                let name = if p.is_null() {
+                    String::new()
+                } else {
+                    std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+                };
+                let mut info = FriendGameInfo::default();
+                let app = match f.played {
+                    Some(played) if played(f.iface, id, &mut info) != 0 => {
+                        (info.game_id & 0xFFFFFF) as u32
+                    }
+                    _ => 0,
+                };
+                out.push(Friend { id, name, app });
+            }
+        }
+        Ok(out)
     }
 
     /// The callback pump is only safe on a modern SDK build. The 2013 DLL shipped
@@ -183,8 +260,46 @@ impl Steam {
                 Api::Vtable { vt } => Some(std::mem::transmute(*vt.add(6))),
             };
 
+            let friends = {
+                let p_acc = [
+                    "SteamAPI_SteamFriends_v018",
+                    "SteamAPI_SteamFriends_v017",
+                    "SteamFriends",
+                ]
+                .iter()
+                .map(|n| sym(n))
+                .find(|p| !p.is_null());
+                let p_count = sym("SteamAPI_ISteamFriends_GetFriendCount");
+                let p_by = sym("SteamAPI_ISteamFriends_GetFriendByIndex");
+                let p_name = sym("SteamAPI_ISteamFriends_GetFriendPersonaName");
+                let p_played = sym("SteamAPI_ISteamFriends_GetFriendGamePlayed");
+                match p_acc {
+                    Some(acc) if !p_count.is_null() && !p_by.is_null() && !p_name.is_null() => {
+                        type AccessorFn = unsafe extern "system" fn() -> *mut c_void;
+                        let a: AccessorFn = std::mem::transmute(acc);
+                        let fi = a();
+                        if fi.is_null() {
+                            None
+                        } else {
+                            Some(Friends {
+                                iface: fi,
+                                count: std::mem::transmute(p_count),
+                                by_index: std::mem::transmute(p_by),
+                                name: std::mem::transmute(p_name),
+                                played: if p_played.is_null() {
+                                    None
+                                } else {
+                                    Some(std::mem::transmute(p_played))
+                                },
+                            })
+                        }
+                    }
+                    _ => None,
+                }
+            };
+
             let steam_id = local_steam_id64().unwrap_or(0);
-            let s = Steam { api, iface, relay, run_callbacks, steam_id, dll };
+            let s = Steam { api, iface, relay, run_callbacks, steam_id, friends, dll };
 
             // Allow Valve's relay network so symmetric-NAT pairs still connect.
             if let Some(f) = s.relay {
