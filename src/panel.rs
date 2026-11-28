@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::netcfg::{self, Field, Kind, GROUPS, VOTE_FIELDS};
@@ -19,6 +20,14 @@ struct App {
     /// Result of the last reachability attempt, so the page can show the invite
     /// address without probing the router on every reload.
     reach: Mutex<Option<reach::Report>>,
+    /// Set while Go live is armed: the supervisor starts the tunnel when the game
+    /// appears and stops it again when the game closes.
+    arm: Mutex<Option<Arm>>,
+}
+
+struct Arm {
+    announce: Option<String>,
+    stop: Arc<AtomicBool>,
 }
 
 fn peers_path(root: &Path) -> PathBuf {
@@ -46,6 +55,7 @@ pub fn serve(root: PathBuf, port: u16) -> Result<(), String> {
         server: Mutex::new(None),
         tunnel: Mutex::new(None),
         reach: Mutex::new(None),
+        arm: Mutex::new(None),
     });
 
     for stream in listener.incoming() {
@@ -146,26 +156,37 @@ fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
                 let report = reach::probe(port);
                 let announce = report.join_address(port);
                 let a = start_server(&app);
-                let b = start_tunnel(&app, announce.as_deref());
+
+                // The tunnel holds a Steam client session under the game's app id, and
+                // Steam then reports the game as already running - its Play button stops
+                // working. So it is only started while the game itself is up, which is
+                // also the only time an invite makes sense.
+                let stop = Arc::new(AtomicBool::new(false));
+                if let Some(old) = app.arm.lock().unwrap().take() {
+                    old.stop.store(true, Ordering::Relaxed);
+                }
+                *app.arm.lock().unwrap() = Some(Arm { announce: announce.clone(), stop: stop.clone() });
+                let sup = app.clone();
+                std::thread::spawn(move || supervise(sup, stop));
+
                 let msg = match &announce {
                     Some(addr) => format!(
-                        "{a} {b} Invite address {addr}: friends just click Join Game."
+                        "{a} Invite address {addr}. Open the game and connect to 127.0.0.1; \
+                         the invite goes live as soon as the game is running."
                     ),
-                    None => format!("{a} {b} {}", report.advice()),
+                    None => format!("{a} {}", report.advice()),
                 };
                 *app.reach.lock().unwrap() = Some(report);
                 redirect(&mut s, &format!("/?note={}", urlencode(&msg)))?;
                 return Ok(());
             }
             "stop" => {
+                if let Some(a) = app.arm.lock().unwrap().take() {
+                    a.stop.store(true, Ordering::Relaxed);
+                }
                 stop_all(&app);
                 *app.reach.lock().unwrap() = None;
-                // A stale invite outlives the process, so clear it on the way out.
-                let exe = std::env::current_exe()
-                    .unwrap_or_else(|_| PathBuf::from("ggxnet.exe"));
-                let _ = Command::new(exe)
-                    .args(["presence", "--seconds", "1"])
-                    .status();
+                clear_presence();
                 redirect(&mut s, "/?note=Stopped%20the%20server%20and%20tunnel.")?;
                 return Ok(());
             }
@@ -297,6 +318,107 @@ fn start_server(app: &App) -> String {
     }
 }
 
+/// Arm-and-watch: the tunnel only runs while GasGuzzlers itself is running, so
+/// Steam never thinks the game is up when it is not.
+fn supervise(app: Arc<App>, stop: Arc<AtomicBool>) {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let game = game_running();
+        let alive = tunnel_alive(&app);
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        if game && !alive {
+            let announce = app
+                .arm
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|a| a.announce.clone());
+            let msg = start_tunnel(&app, announce.as_deref());
+            println!("[panel] {msg}");
+        } else if !game && alive {
+            if let Some(mut c) = app.tunnel.lock().unwrap().take() {
+                let _ = c.kill();
+            }
+            println!("[panel] game closed - tunnel stopped, invite withdrawn");
+            clear_presence();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+}
+
+fn tunnel_alive(app: &App) -> bool {
+    let mut g = app.tunnel.lock().unwrap();
+    match g.as_mut() {
+        Some(c) => c.try_wait().ok().flatten().is_none(),
+        None => false,
+    }
+}
+
+/// A stale invite outlives the process holding it, so it is cleared explicitly.
+fn clear_presence() {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ggxnet.exe"));
+    let _ = Command::new(exe)
+        .args(["presence", "--seconds", "1"])
+        .stdout(Stdio::null())
+        .status();
+}
+
+/// Is `GasGuzzlers.exe` running? Process list only, no handles, no elevation.
+fn game_running() -> bool {
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; 260],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Process32FirstW(snap: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snap: isize, entry: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(h: isize) -> i32;
+    }
+
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == -1 {
+            return false;
+        }
+        let mut entry: ProcessEntry32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        let mut found = false;
+        let mut more = Process32FirstW(snap, &mut entry) != 0;
+        while more {
+            let name: String = entry
+                .sz_exe_file
+                .iter()
+                .take_while(|c| **c != 0)
+                .map(|c| *c as u8 as char)
+                .collect();
+            if name.eq_ignore_ascii_case("GasGuzzlers.exe") {
+                found = true;
+                break;
+            }
+            more = Process32NextW(snap, &mut entry) != 0;
+        }
+        CloseHandle(snap);
+        found
+    }
+}
+
 fn server_port(app: &App) -> u16 {
     let (_, vars) = netcfg::read_config(&app.root).unwrap_or_default();
     vars.get("DedicatedServerPort")
@@ -421,14 +543,27 @@ fn render(app: &App, note: &str) -> String {
         .as_ref()
         .and_then(|r| r.join_address(port_num))
     {
-        Some(addr) => format!(
-            "<h2>Friends join with</h2><p class=\"addr\"><code>{}</code></p>\
-             <ol><li>They click <b>Join Game</b> next to your name in Steam.</li>\
-             <li>That is the whole thing: no files, nothing to install, nothing to type.</li></ol>\
-             <p style=\"margin:12px 0 0;color:var(--mut);font-size:13px\">Your router has the port open. \
-             If one friend still cannot connect, their own network is blocking outbound UDP.</p>",
-            esc(&addr)
-        ),
+        Some(addr) => {
+            if tunnel_alive(app) {
+                format!(
+                    "<h2>Friends join with</h2><p class=\"addr\"><code>{}</code></p>\
+                     <ol><li>They click <b>Join Game</b> next to your name in Steam.</li>\
+                     <li>That is the whole thing: no files, nothing to install, nothing to type.</li></ol>\
+                     <p style=\"margin:12px 0 0;color:var(--mut);font-size:13px\">Your router has the port open. \
+                     If one friend still cannot connect, their own network is blocking outbound UDP.</p>",
+                    esc(&addr)
+                )
+            } else {
+                format!(
+                    "<h2>Invite address</h2><p class=\"addr\"><code>{}</code></p>\
+                     <p class=\"blurb\">Waiting for the game. Open GasGuzzlers Extreme and connect to \
+                     <code>127.0.0.1</code>; the invite goes live the moment the game is running, and is \
+                     withdrawn when you close it. Steam's Play button keeps working because nothing claims \
+                     the game until then.</p>",
+                    esc(&addr)
+                )
+            }
+        }
         None => "<h2>Friends join with</h2>\
             <ol><li>They run <code>ggxnet agent</code> once - it can start with Windows.</li>\
             <li>They click <b>Join Game</b> next to your name in Steam.</li>\

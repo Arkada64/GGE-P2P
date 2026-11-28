@@ -43,9 +43,10 @@ game folder.
 1. Run **`Host a game.cmd`**. The settings page opens at `http://127.0.0.1:8099/`.
 2. Set your rules. Optional: fill **Players allowed in**, and tick **Block Full Metal
    Frenzy / Zombie** if anyone joining does not own those DLCs.
-3. Press **Go live**. The panel either shows the public address it published under
-   **Friends join with** — friends then need nothing at all — or says why it could not
-   open the port. Then start the game: **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
+3. Press **Go live**. The panel opens the port and shows the address it published, or
+   says why it could not. Then start the game: **Multiplayer → CONNECT TO IP →
+   `127.0.0.1`**. The invite goes live when the game appears and is withdrawn when you
+   close it, so Steam's Play button keeps working in between.
 
 ## Joining
 
