@@ -120,8 +120,11 @@ multiplayer.
 ## Requirements
 
 * Windows x64, Steam running and signed in, owning app id **243800**.
-* The game installed. The first run asks for the folder, or pass it once with
-  `ggxnet.exe root "C:\path\to\GasGuzzlersExtreme"` — it is remembered next to the exe.
+* The game installed. It is found automatically through Steam's own library list
+  (including extra library folders), and the first run confirms the folder it found, so
+  Enter is enough. Only if that guess fails does it ask you to paste a path, or pass one
+  with `ggxnet.exe root "C:\path\to\GasGuzzlersExtreme"` — either is remembered next to
+  the exe.
 * Rust only if you want to rebuild. A prebuilt `ggxnet.exe` is included.
 * Any DLC content the server uses must be owned by **every** player, not just the host.
 

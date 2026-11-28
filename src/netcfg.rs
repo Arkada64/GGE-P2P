@@ -184,7 +184,7 @@ pub fn save_root(p: &Path) -> Result<PathBuf, String> {
 }
 
 /// Locate the game: explicit flag, then the working directory, then the remembered
-/// folder, then a short walk up from the exe.
+/// folder, then Steam's own library list, then a short walk up from the exe.
 pub fn find_game_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
         return Ok(p);
@@ -193,6 +193,9 @@ pub fn find_game_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
         return Ok(std::env::current_dir().unwrap());
     }
     if let Some(p) = saved_root() {
+        return Ok(p);
+    }
+    if let Some(p) = steam_game_root() {
         return Ok(p);
     }
     let mut dir = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -205,6 +208,131 @@ pub fn find_game_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     Err("could not find the game folder (Bin64/GGDedicatedServer.exe).\n       \
           Run: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
         .into())
+}
+
+/// The install as Steam knows it. Nobody should have to paste a path when Steam already
+/// has one: ask the registry where Steam lives, then read every library it uses.
+pub fn steam_game_root() -> Option<PathBuf> {
+    let steam = steam_install_path()?;
+    let mut libraries = vec![steam.clone()];
+    let vdf = steam.join("steamapps").join("libraryfolders.vdf");
+    if let Ok(text) = std::fs::read_to_string(&vdf) {
+        libraries.extend(vdf_library_paths(&text));
+    }
+
+    for lib in &libraries {
+        let common = lib.join("steamapps").join("common");
+        if is_game_root(&common.join("GasGuzzlersExtreme")) {
+            return Some(common.join("GasGuzzlersExtreme"));
+        }
+        // Whatever the folder ended up being called, the dedicated server is the tell.
+        let Ok(entries) = std::fs::read_dir(&common) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if is_game_root(&p) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// `InstallPath` from `HKCU\Software\Valve\Steam`, then the 32-bit machine hive, then the
+/// two default locations. Steam is 32-bit, so the WOW6432Node one is the usual answer.
+fn steam_install_path() -> Option<PathBuf> {
+    const HKCU: isize = 0x8000_0001u32 as isize;
+    const HKLM: isize = 0x8000_0002u32 as isize;
+    for (hive, sub) in [
+        (HKCU, "Software\\Valve\\Steam"),
+        (HKLM, "SOFTWARE\\WOW6432Node\\Valve\\Steam"),
+        (HKLM, "SOFTWARE\\Valve\\Steam"),
+    ] {
+        if let Some(p) = reg_string(hive, sub, "InstallPath") {
+            let p = PathBuf::from(p);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(dir) = std::env::var_os(var) {
+            let p = PathBuf::from(dir).join("Steam");
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn reg_string(hive: isize, subkey: &str, value: &str) -> Option<String> {
+    use std::ffi::c_void;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hive: isize,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut c_void,
+            size: *mut u32,
+        ) -> i32;
+    }
+
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let sub = wide(subkey);
+    let name = wide(value);
+    unsafe {
+        let mut size = 0u32;
+        let rc = RegGetValueW(
+            hive,
+            sub.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if rc != 0 || size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; (size as usize + 1) / 2];
+        let rc = RegGetValueW(
+            hive,
+            sub.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut c_void,
+            &mut size,
+        );
+        if rc != 0 {
+            return None;
+        }
+        let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    }
+}
+
+/// Library roots from `libraryfolders.vdf`: `"path"  "D:\\\\SteamLibrary"` in current
+/// Steam, `"1"  "D:\\\\SteamLibrary"` in the old format.
+fn vdf_library_paths(text: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        if quoted.len() < 2 {
+            continue;
+        }
+        let value = quoted[1];
+        if !value.contains(":") {
+            continue;
+        }
+        out.push(PathBuf::from(value.replace("\\\\", "\\")));
+    }
+    out
 }
 
 /// The engine keeps its live config in the user's Documents folder and loads *that*

@@ -95,14 +95,18 @@ fn main() {
             _ => {
                 // `--ask` is how you see and change the folder when the exe already sits
                 // inside the install, where detection would answer without asking.
-                let current = netcfg::saved_root();
-                if let Some(c) = &current {
-                    println!("game folder: {}", c.display());
+                let saved = netcfg::saved_root();
+                // Steam knows where the game is; that is the default the prompt offers.
+                let found = saved.clone().or_else(netcfg::steam_game_root);
+                match (&saved, &found) {
+                    (Some(p), _) => println!("game folder: {}", p.display()),
+                    (None, Some(p)) => println!("found through Steam: {}", p.display()),
+                    (None, None) => {}
                 }
-                if has(&args, "--ask") || current.is_none() {
-                    match ask_root(current.as_deref()) {
+                if has(&args, "--ask") || saved.is_none() {
+                    match ask_root(found.as_deref()) {
                         Some(_) => Ok(()),
-                        None if current.is_some() => {
+                        None if found.is_some() => {
                             println!("  not changed: there is no console to ask on");
                             Ok(())
                         }
