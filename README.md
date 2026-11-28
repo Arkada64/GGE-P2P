@@ -42,9 +42,7 @@ and it does not have to live inside the game folder.
    **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
 4. **Invite.** Leave the game open: the address Steam hands to a friend's **Join Game** is
    published while GasGuzzlers is running and withdrawn when you close it, so Steam's Play
-   button keeps working in between. The launcher closing itself right after **Start** — it
-   prints `Failed to initialize ArxControl. Error code: 4.` — is normal: the server it
-   started keeps running and the tool carries it.
+   button keeps working in between.
 5. **Stopping.** Closing the tool's window, or Ctrl-C in it, takes the server it started
    down with it. If an earlier run left one behind (the symptom is port 3555 already in
    use, or a launch that connects nothing), **5** or `ggxnet.exe stop` clears it. Launching
