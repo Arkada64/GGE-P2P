@@ -38,7 +38,16 @@ That single fact is what makes a tunnel viable. No packet format had to be rever
 
 ## Server discovery
 
-`Bin64/GGDedicatedServer.xml`:
+The server reads its settings from the per-user file, **not** from the one next to the
+exe. Its own log says so:
+
+```
+User config: C:\Users\<you>\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml
+Loading config file: C:\Users\<you>\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml
+```
+
+`Bin64/GGDedicatedServer.xml` is the shipped template, used once to seed that file, so
+editing it has no effect at runtime. Contents of the user config:
 
 ```xml
 <VarSet name="Network">

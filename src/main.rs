@@ -141,6 +141,8 @@ fn main() {
         })(),
         "verify" => cmd_verify(&root),
         "vars" => {
+            println!("settings file: {}", netcfg::config_path(&root).display());
+            println!("template:      {}", netcfg::template_path(&root).display());
             for g in netcfg::GROUPS {
                 println!("\n== {} ==", g.title);
                 for f in g.fields {

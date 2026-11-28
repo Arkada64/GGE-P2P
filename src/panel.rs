@@ -135,10 +135,22 @@ fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
                 }
             }
         }
+        // A running server rewrites its config file when it shuts down, so it is stopped
+        // first and started again after the write. Otherwise a save while hosting is lost.
+        let was_running = server_alive(&app);
+        if was_running {
+            if let Some(mut c) = app.server.lock().unwrap().take() {
+                let _ = c.kill();
+            }
+        }
         let msg = match netcfg::save_config(&app.root, &updates) {
+            Ok(_) if was_running => "Saved; the server restarted with the new settings.".to_string(),
             Ok(_) => "Saved.".to_string(),
             Err(e) => e,
         };
+        if was_running {
+            let _ = start_server(&app);
+        }
         match then.as_str() {
             "server" => {
                 let m = start_server(&app);
@@ -350,6 +362,14 @@ fn supervise(app: Arc<App>, stop: Arc<AtomicBool>) {
     }
 }
 
+fn server_alive(app: &App) -> bool {
+    let mut g = app.server.lock().unwrap();
+    match g.as_mut() {
+        Some(c) => c.try_wait().ok().flatten().is_none(),
+        None => false,
+    }
+}
+
 fn tunnel_alive(app: &App) -> bool {
     let mut g = app.tunnel.lock().unwrap();
     match g.as_mut() {
@@ -367,8 +387,13 @@ fn clear_presence() {
         .status();
 }
 
-/// Is `GasGuzzlers.exe` running? Process list only, no handles, no elevation.
 fn game_running() -> bool {
+    find_process("GasGuzzlers.exe").is_some()
+}
+
+/// First process id with this image name, from a Toolhelp snapshot. No handles, no
+/// elevation, no driver: the same list Task Manager shows.
+fn find_process(image: &str) -> Option<u32> {
     #[repr(C)]
     struct ProcessEntry32W {
         dw_size: u32,
@@ -395,11 +420,11 @@ fn game_running() -> bool {
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == -1 {
-            return false;
+            return None;
         }
         let mut entry: ProcessEntry32W = std::mem::zeroed();
         entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
-        let mut found = false;
+        let mut found = None;
         let mut more = Process32FirstW(snap, &mut entry) != 0;
         while more {
             let name: String = entry
@@ -408,8 +433,8 @@ fn game_running() -> bool {
                 .take_while(|c| **c != 0)
                 .map(|c| *c as u8 as char)
                 .collect();
-            if name.eq_ignore_ascii_case("GasGuzzlers.exe") {
-                found = true;
+            if name.eq_ignore_ascii_case(image) {
+                found = Some(entry.th32_process_id);
                 break;
             }
             more = Process32NextW(snap, &mut entry) != 0;
@@ -472,6 +497,30 @@ fn stop_all(app: &App) {
     for slot in [&app.server, &app.tunnel] {
         if let Some(mut c) = slot.lock().unwrap().take() {
             let _ = c.kill();
+        }
+    }
+    // A server started before this panel instance existed is not our child, so Stop
+    // would otherwise leave it holding the port.
+    kill_stray_server();
+}
+
+/// Terminate any `GGDedicatedServer.exe` this panel is not tracking. Match by process
+/// name only for the server: the tunnel is the same executable as the panel.
+fn kill_stray_server() {
+    if let Some(pid) = find_process("GGDedicatedServer.exe") {
+        unsafe {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+                fn TerminateProcess(handle: isize, code: u32) -> i32;
+                fn CloseHandle(handle: isize) -> i32;
+            }
+            const PROCESS_TERMINATE: u32 = 0x0001;
+            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if h != 0 {
+                TerminateProcess(h, 1);
+                CloseHandle(h);
+            }
         }
     }
 }
@@ -658,7 +707,7 @@ ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3
 <h2>Live status</h2>
 <p style="margin:6px 0 14px">{steam}</p>
 {join}
-<p style="margin:12px 0 0;color:var(--mut);font-size:13px">Game port <code>{port}</code>.</p>
+<p style="margin:12px 0 0;color:var(--mut);font-size:13px">Game port <code>{port}</code>.<br>Settings file <code>{cfg}</code></p>
 </section></aside></div></body></html>"#,
         note = note_html,
         groups = groups_html,
@@ -669,6 +718,7 @@ ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3
             steam_status(app)
         },
         port = esc(&port),
+        cfg = esc(&netcfg::config_label(&app.root)),
         join = join_html
     )
 }

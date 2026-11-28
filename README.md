@@ -26,9 +26,11 @@ How this was worked out, with the evidence for each claim, is in
   that refuses UPnP) the resident agent still carries the same **Join Game** click
   over Steam P2P, with nothing to type.
 
-Nothing in the game install is modified apart from `Bin64/GGDedicatedServer.xml`, and
-the first save leaves a `.xml.orig` backup. The tool does not have to live inside the
-game folder.
+Nothing in the game install is modified. The rules live in the file the engine really
+reads — `%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml` —
+and the first save leaves a `.xml.orig` backup. `Bin64\GGDedicatedServer.xml` is only the
+shipped template and is left alone. The tool does not have to live inside the game
+folder.
 
 ## Requirements
 

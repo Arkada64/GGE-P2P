@@ -215,8 +215,30 @@ pub fn find_game_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
         .into())
 }
 
+/// The engine keeps its live config in the user's Documents folder and loads *that*
+/// one at startup - its own log says `Loading config file: ...Documents\Gamepires\
+/// GasGuzzlersExtreme\GGDedicatedServer.xml`. The copy in `Bin64` is only the shipped
+/// template, read once to seed the user file. Editing the template changes nothing,
+/// which is why settings could look ignored.
 pub fn config_path(root: &Path) -> PathBuf {
+    match user_config_path() {
+        Some(p) if p.is_file() => p,
+        _ => template_path(root),
+    }
+}
+
+pub fn template_path(root: &Path) -> PathBuf {
     root.join("Bin64").join("GGDedicatedServer.xml")
+}
+
+/// `%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml`
+pub fn user_config_path() -> Option<PathBuf> {
+    let mut p = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    p.push("Documents");
+    p.push("Gamepires");
+    p.push("GasGuzzlersExtreme");
+    p.push("GGDedicatedServer.xml");
+    Some(p)
 }
 
 pub type Vars = BTreeMap<String, (String, String)>; // name -> (type, value)
@@ -349,6 +371,16 @@ pub fn read_config(root: &Path) -> Result<(String, Vars), String> {
         .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
     let vars = read_network_vars(&text);
     Ok((text, vars))
+}
+
+/// Where the panel shows the settings it is editing. The path matters: a second
+/// dedicated-server config exists next to the exe and is never read at runtime.
+pub fn config_label(root: &Path) -> String {
+    let p = config_path(root);
+    match p.strip_prefix(std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default()) {
+        Ok(rel) => rel.display().to_string(),
+        Err(_) => p.display().to_string(),
+    }
 }
 
 pub fn save_config(root: &Path, updates: &BTreeMap<String, String>) -> Result<PathBuf, String> {
