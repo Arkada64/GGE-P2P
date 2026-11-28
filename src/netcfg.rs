@@ -352,13 +352,35 @@ pub fn template_path(root: &Path) -> PathBuf {
 }
 
 /// `%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml`
+/// The config the server was last told to use. The launcher writes numbered ones
+/// (`GGDedicatedServer2.xml`) and leaves the old files alone, so the newest wins.
 pub fn user_config_path() -> Option<PathBuf> {
-    let mut p = PathBuf::from(std::env::var_os("USERPROFILE")?);
-    p.push("Documents");
-    p.push("Gamepires");
-    p.push("GasGuzzlersExtreme");
-    p.push("GGDedicatedServer.xml");
-    Some(p)
+    let mut dir = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    dir.push("Documents");
+    dir.push("Gamepires");
+    dir.push("GasGuzzlersExtreme");
+    let default = dir.join("GGDedicatedServer.xml");
+
+    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !name.starts_with("GGDedicatedServer")
+                || name.starts_with("GGDedicatedServerLauncher")
+                || !name.ends_with(".xml")
+            {
+                continue;
+            }
+            let Some(time) = entry.metadata().ok().and_then(|m| m.modified().ok()) else {
+                continue;
+            };
+            if newest.as_ref().map(|(best, _)| time > *best).unwrap_or(true) {
+                newest = Some((time, p));
+            }
+        }
+    }
+    Some(newest.map(|(_, p)| p).unwrap_or(default))
 }
 
 pub type Vars = BTreeMap<String, (String, String)>; // name -> (type, value)

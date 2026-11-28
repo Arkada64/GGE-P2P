@@ -26,6 +26,8 @@ const LAUNCHER: &str = "GGDedicatedServerLauncher.exe";
 const SERVER: &str = "GGDedicatedServer.exe";
 const GAME: &str = "GasGuzzlers.exe";
 const POLL: Duration = Duration::from_millis(900);
+/// How long "no server, no launcher" has to last before this stops hosting.
+const QUIET_TICKS: u32 = 15;
 
 pub fn serve(root: &Path) -> Result<(), String> {
     let bin = root.join("Bin64");
@@ -47,6 +49,8 @@ pub fn serve(root: &Path) -> Result<(), String> {
         .map_err(|e| format!("could not open the launcher: {e}"))?;
 
     let mut tunnel: Option<Child> = None;
+    let mut quiet = 0u32;
+    let mut seen = false;
     loop {
         // A tunnel that died on its own (Steam not signed in, for instance) is dropped
         // and retried rather than reported as running.
@@ -75,9 +79,23 @@ pub fn serve(root: &Path) -> Result<(), String> {
             _ => {}
         }
 
-        // The launcher normally stays open, but closing it is the clearest way to say
-        // "I am done hosting", so stop once it and the server are both gone.
-        if tunnel.is_none() && server.is_none() && matches!(ui.try_wait(), Ok(Some(_))) {
+        if server.is_some() && !seen {
+            seen = true;
+            println!(
+                "[host] dedicated server detected - start GasGuzzlers and the invite goes live"
+            );
+        }
+        if server.is_none() {
+            seen = false;
+        }
+
+        // The launcher closes itself once the server is up (it reports an ArxControl
+        // failure and exits; the server it spawned keeps running), so its exit alone
+        // means nothing. Stay as long as a server exists, and only stop after a quiet
+        // spell with neither.
+        let launcher_gone = matches!(ui.try_wait(), Ok(Some(_)));
+        quiet = if server.is_none() { quiet + 1 } else { 0 };
+        if launcher_gone && quiet >= QUIET_TICKS {
             break;
         }
         std::thread::sleep(POLL);
