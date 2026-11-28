@@ -57,7 +57,7 @@ into another process, or touch anything outside the game's own config and `Bin64
 Check what you have, then unblock it:
 
 1. `certutil -hashfile ggxnet.exe SHA256` prints
-   `5808a467ed95feb9476e25b22ac35b0c3be25d3e556ffbbe6eac68ad6f4af9dd` for the build
+   `1b2b2ee5c1432cd8004285f5f4372de07ebef2d94d7f68d172918f2269410d6a` for the build
    committed with this README. A different hash means a different build, not necessarily
    a bad one — rebuild from source if you want certainty.
 2. Windows Security → **Virus & threat protection** → **Protection history** → the
