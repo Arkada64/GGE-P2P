@@ -110,9 +110,11 @@ multiplayer.
 2. Set the rules there and press **Start**. Leave the tool's window open: it notices the
    server, finds the port it actually bound, opens it on the router, prints the invite
    address and keeps the Steam tunnel up.
-3. Start GasGuzzlers and pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**. The invite
-   goes live while the game runs; close the server or the launcher and the tool closes the
-   tunnel and withdraws the invite.
+3. Start GasGuzzlers and pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**. The tunnel
+   only runs while GasGuzzlers is open — that is what keeps Steam's Play button usable on
+   the host's own machine, since holding the app id makes Steam report the game as
+   already running. The invite goes live with the game; close it, the server or the
+   launcher and the tool closes the tunnel and withdraws the invite.
 
 If someone joining does not own Full Metal Frenzy or Zombie content, the server has to run
 without it: with the server stopped, set `DoNotUseFMFDLC` / `DoNotUseFMZDLC` to `1` in

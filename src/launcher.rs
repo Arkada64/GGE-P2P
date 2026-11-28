@@ -5,7 +5,13 @@
 //! server's config and starts `GGDedicatedServer.exe` detached, so this module opens it
 //! and then attaches to whatever server appears - which UDP port that server bound, a
 //! router mapping for it, the invite Steam hands to a friend's Join Game, and the tunnel
-//! that carries joiners. When the server exits, all of that is let go again.
+//! that carries joiners.
+//!
+//! The tunnel is the one thing that cannot simply follow the server. It holds a Steam
+//! client session under the game's app id, and Steam then reports the game as already
+//! running, so on the same machine the host could not start GasGuzzlers at all. It is
+//! therefore only up while the host's own game is up, which is also the only time an
+//! invite means anything: the presence it pins is what friends' Steam sees.
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -18,7 +24,8 @@ use crate::steam::GAME_APPID;
 
 const LAUNCHER: &str = "GGDedicatedServerLauncher.exe";
 const SERVER: &str = "GGDedicatedServer.exe";
-const POLL: Duration = Duration::from_millis(800);
+const GAME: &str = "GasGuzzlers.exe";
+const POLL: Duration = Duration::from_millis(900);
 
 pub fn serve(root: &Path) -> Result<(), String> {
     let bin = root.join("Bin64");
@@ -32,69 +39,74 @@ pub fn serve(root: &Path) -> Result<(), String> {
 
     println!("Opening the GasGuzzlers server launcher.");
     println!("  Set the rules there and press Start.");
-    println!(
-        "  Leave this window open while you host: it publishes the invite and carries joiners."
-    );
+    println!("  Leave this window open: it carries joiners while your game is open.");
 
     let mut ui = Command::new(&launcher)
         .current_dir(&bin)
         .spawn()
         .map_err(|e| format!("could not open the launcher: {e}"))?;
 
-    let mut attached: Option<Attached> = None;
+    let mut tunnel: Option<Child> = None;
     loop {
-        let running = find_process(SERVER);
-        match (&attached, running) {
-            (None, Some(pid)) => match Attached::start(root, pid) {
-                Ok(a) => attached = Some(a),
+        // A tunnel that died on its own (Steam not signed in, for instance) is dropped
+        // and retried rather than reported as running.
+        let died = match tunnel.as_mut() {
+            Some(c) => matches!(c.try_wait(), Ok(Some(_))),
+            None => false,
+        };
+        if died {
+            tunnel = None;
+            clear_presence();
+            println!("[host] tunnel exited; retrying while the game stays open");
+        }
+
+        let server = find_process(SERVER);
+        let game = find_process(GAME);
+
+        match (server, game) {
+            (None, _) => stop_tunnel(&mut tunnel, "server stopped - tunnel closed, invite withdrawn"),
+            (Some(pid), Some(_)) if tunnel.is_none() => match start_tunnel(root, pid) {
+                Ok(t) => tunnel = Some(t),
                 Err(e) => eprintln!("[host] {e}"),
             },
             (Some(_), None) => {
-                if let Some(a) = attached.take() {
-                    a.stop();
-                }
+                stop_tunnel(&mut tunnel, "game closed - invite withdrawn, Steam Play is free")
             }
             _ => {}
         }
+
         // The launcher normally stays open, but closing it is the clearest way to say
         // "I am done hosting", so stop once it and the server are both gone.
-        if attached.is_none() && matches!(ui.try_wait(), Ok(Some(_))) {
+        if tunnel.is_none() && server.is_none() && matches!(ui.try_wait(), Ok(Some(_))) {
             break;
         }
         std::thread::sleep(POLL);
     }
-    if let Some(a) = attached.take() {
-        a.stop();
-    }
+    stop_tunnel(&mut tunnel, "stopped");
     Ok(())
 }
 
-/// One running dedicated server, and everything that exists only while it runs.
-struct Attached {
-    tunnel: Child,
+fn start_tunnel(root: &Path, server_pid: u32) -> Result<Child, String> {
+    // The server binds its port a moment after the process appears.
+    std::thread::sleep(Duration::from_millis(600));
+    let port = server_port(root, server_pid);
+    let report = reach::probe(port);
+    let announce = report.join_address(port);
+    match &announce {
+        Some(addr) => println!("[host] server on port {port}; invite address {addr}"),
+        None => println!("[host] server on port {port}. {}", report.advice()),
+    }
+    let child = spawn_tunnel(root, port, announce.as_deref())?;
+    println!("[host] tunnel up - friends can join while your game is open");
+    Ok(child)
 }
 
-impl Attached {
-    fn start(root: &Path, pid: u32) -> Result<Self, String> {
-        // The port is bound a moment after the process appears.
-        std::thread::sleep(Duration::from_millis(600));
-        let port = server_port(root, pid);
-        let report = reach::probe(port);
-        let announce = report.join_address(port);
-        match &announce {
-            Some(addr) => println!("[host] server up on port {port}; invite address {addr}"),
-            None => println!("[host] server up on port {port}. {}", report.advice()),
-        }
-        let tunnel = spawn_tunnel(root, port, announce.as_deref())?;
-        println!("[host] ready: Join Game works while the server runs");
-        Ok(Self { tunnel })
-    }
-
-    fn stop(mut self) {
-        let _ = self.tunnel.kill();
-        let _ = self.tunnel.wait();
+fn stop_tunnel(slot: &mut Option<Child>, why: &str) {
+    if let Some(mut c) = slot.take() {
+        let _ = c.kill();
+        let _ = c.wait();
         clear_presence();
-        println!("[host] server stopped - tunnel closed, invite withdrawn");
+        println!("[host] {why}");
     }
 }
 
