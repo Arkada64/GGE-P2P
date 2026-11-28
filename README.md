@@ -19,6 +19,36 @@ to type.
 >
 > The honest list of what has and has not been proven is at the bottom of this file.
 
+## Installation
+
+There is nothing to install. `ggxnet.exe` in this repository is the whole tool, it needs
+no runtime and no Rust, and it does not have to live inside the game folder.
+
+1. **Download.** Use **Code → Download ZIP** on this page, or
+   `git clone https://github.com/Arkada64/GGXNET.git`, and unpack it wherever you keep
+   tools.
+2. **Point it at the game, once.** Double-click **`Host a game.cmd`**. On the first run it
+   asks for your game folder (`...\steamapps\common\GasGuzzlersExtreme`) and remembers it
+   in `root.txt`, so it never asks again. From a shell instead:
+   ```
+   ggxnet.exe root "C:\path\to\GasGuzzlersExtreme"
+   ```
+3. **Host.** `Host a game.cmd` opens the settings panel at
+   `http://127.0.0.1:8099/`. Set your rules, press **Go live**, then start GasGuzzlers and
+   pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
+4. **Invite.** Leave the game open: the invite is published while GasGuzzlers is running
+   and withdrawn when you close it, so Steam's Play button keeps working in between.
+5. **Friends** click **Join Game** next to your name in Steam. What they need, and what to
+   do if it does not connect, is in [JOINING.md](JOINING.md) — send them that file, or the
+   `GGE-P2P-Joiner.zip` that `pack-joiner.cmd` builds.
+
+Windows SmartScreen warns about an unsigned executable the first time; **More info → Run
+anyway**. To update, replace the files with the new download but keep `root.txt` — that is
+where your game folder is remembered.
+
+The optional controller shim (`xinput9_1_0.dll`) is included too, but it is not needed for
+multiplayer: see [Controllers](#controllers-highly-experimental).
+
 ## How it works, and what "modded" means here
 
 Nothing in the game's networking is replaced. `Net.dll` is the original ENet-over-UDP

@@ -1,7 +1,6 @@
 # Build output
 /target/
 /dist/
-ggxnet.exe
 
 # Runtime artefacts
 steam_appid.txt
@@ -15,5 +14,3 @@ root.txt
 # Python caches from tools/
 __pycache__/
 
-# Built controller shim (cargo build --release makes it in target/release)
-xinput9_1_0.dll
