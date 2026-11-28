@@ -16,6 +16,7 @@ if exist dist rmdir /s /q dist
 mkdir "%OUT%" || goto :failed
 
 copy /Y "ggxnet.exe" "%OUT%\" >nul || goto :failed
+if exist "xinput9_1_0.dll" copy /Y "xinput9_1_0.dll" "%OUT%\" >nul
 copy /Y "Join a game.cmd"   "%OUT%\" >nul || goto :failed
 copy /Y "Install Agent.cmd"   "%OUT%\" >nul || goto :failed
 copy /Y "Uninstall Agent.cmd" "%OUT%\" >nul || goto :failed

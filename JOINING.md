@@ -23,7 +23,11 @@ there is nothing to install and nothing to run:
 
 No agent, no folder, no address to type, no port forwarding on your side.
 
-If Steam answers that click with *"app id specified by server is invalid"*, its own
+That works whether the game was closed or already running: closed, Steam starts it with
+the host's address on the command line; running, the game's own join handler picks the
+address up from Steam.
+
+If Steam ever answers the click with *"app id specified by server is invalid"*, its own
 server browser refused the hand-off before the game was told anything. The host's panel
 shows the address under **Friends join with**; the game's console accepts it directly:
 open the console (`` ` ``) and type `connect <address>` — for example

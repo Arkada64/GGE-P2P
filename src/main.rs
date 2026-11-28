@@ -4,6 +4,7 @@
 //!   ggxnet host   [--steam|--loopback] [--server-port 3555] [--announce ip:port]
 //!   ggxnet reach  [--server-port 3555]        can the internet dial this machine?
 //!   ggxnet presence [--set ip:port | --clear] what the Steam Join Game button dials
+//!   ggxnet pad    [--install|--remove] [--watch]   modern controller support
 //!   ggxnet join   --peer <steamid64> [--local-port 3555] [--steam]
 //!   ggxnet selftest                            verify the relay end to end
 //!   ggxnet vars                                list every editable server rule
@@ -17,6 +18,8 @@ mod steam;
 mod tunnel;
 mod udplink;
 
+use xinput9_1_0::hidpad;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +31,7 @@ fn main() {
 
     // Only these actually read or write the install. Everything else (the joiner
     // agent, discovery, install/uninstall) must work from any folder.
-    const NEEDS_ROOT: &[&str] = &["panel", "host", "vars", "verify"];
+    const NEEDS_ROOT: &[&str] = &["panel", "host", "vars", "verify", "pad"];
     let root = match netcfg::find_game_root(flag_path(&args, "--root")) {
         Ok(r) => r,
         Err(e) => {
@@ -111,7 +114,8 @@ fn main() {
             }
             match r.join_address(port) {
                 Some(a) => {
-                    println!("join address {a} - an invite carrying this needs nothing at the other end")
+                    println!("join address {a} - an invite carrying this needs nothing at the other end");
+                    println!("invite carries {}", connect_line(&a));
                 }
                 None => println!("join address none - {}", r.advice()),
             }
@@ -142,6 +146,7 @@ fn main() {
             Ok(())
         })(),
         "verify" => cmd_verify(&root),
+        "pad" => cmd_pad(&root, &args),
         "vars" => {
             println!("settings file: {}", netcfg::config_path(&root).display());
             println!("template:      {}", netcfg::template_path(&root).display());
@@ -421,7 +426,121 @@ fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
 /// a server-browser entry it cannot identify, which is the "app id specified by server
 /// is invalid" dialog.
 fn connect_line(addr: &str) -> String {
-    format!("+connect {addr}")
+    if std::env::var_os("GGX_CONNECT_DOTTED").is_some() {
+        return format!("+connect {addr}");
+    }
+    match packed_address(addr) {
+        Some(packed) => format!("+connect {packed}"),
+        None => format!("+connect {addr}"),
+    }
+}
+
+/// `+connect %u:%u` is the game's own format - its hosting code builds exactly that
+/// string - so a packed address is what its join handler understands. That handler
+/// takes the character after `+connect` and runs `sscanf("%u:%u")` over it; a dotted
+/// address only yields one number, the call returns 1 instead of 2, and the handler
+/// returns without connecting. A launcher hands the same string to the command line,
+/// which is why it works both ways.
+fn packed_address(addr: &str) -> Option<String> {
+    let (host, port) = addr.rsplit_once(':')?;
+    let o: Vec<u32> = host.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    if o.len() != 4 || o.iter().any(|v| *v > 255) {
+        return None;
+    }
+    // `sockaddr_in` keeps the four octets in order and the game stores them in a
+    // dword, so 152.36.183.194 is 194<<24 | 183<<16 | 36<<8 | 152.
+    let packed = o[0] | o[1] << 8 | o[2] << 16 | o[3] << 24;
+    Some(format!("{packed}:{port}"))
+}
+
+const PAD_INI: &str = "\
+; GGXNet controller shim. Delete a line to fall back to the default.
+; XInput slot the virtual pad answers on: auto = the first one Windows leaves free.
+index=auto
+; 1 = use the HID read even where XInput already reports a pad (e.g. Steam's virtual one).
+prefer_hid=0
+deadzone=12
+; HID Y grows downwards, XInput's grows upwards.
+invert_y=1
+invert_ry=1
+; auto|combined|left|right - what this pad's single spare axis means.
+trigger_mode=auto
+";
+
+/// Modern controllers: what Windows has, what the shim is doing with it, and the two
+/// switches that put the shim in (or take it out of) the game folder.
+fn cmd_pad(root: &std::path::Path, args: &[String]) -> Result<(), String> {
+    let target = root.join("Bin64").join("xinput9_1_0.dll");
+    if has(args, "--install") {
+        let src = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("xinput9_1_0.dll")))
+            .ok_or("cannot find the folder this tool is in")?;
+        if !src.is_file() {
+            return Err(format!(
+                "{} is missing - build the shim with `cargo build --release` first",
+                src.display()
+            ));
+        }
+        std::fs::copy(&src, &target)
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        let ini = root.join("Bin64").join("pad.ini");
+        if !ini.exists() {
+            std::fs::write(&ini, PAD_INI)
+                .map_err(|e| format!("cannot write {}: {e}", ini.display()))?;
+        }
+        println!("controller shim installed: {}", target.display());
+        println!("settings: {}", ini.display());
+        println!("nothing to configure unless a stick, trigger or slot is wrong");
+    }
+    if has(args, "--remove") {
+        std::fs::remove_file(&target)
+            .map_err(|e| format!("cannot remove {}: {e}", target.display()))?;
+        println!("controller shim removed from the game folder");
+    }
+
+    println!(
+        "shim: {}",
+        if target.is_file() {
+            "installed - the game loads it instead of the system XInput"
+        } else {
+            "not installed (ggxnet pad --install)"
+        }
+    );
+
+    let pads = hidpad::devices();
+    if pads.is_empty() {
+        println!("controllers: none Windows calls a HID gamepad right now");
+    } else {
+        println!("controllers Windows lists as HID gamepads:");
+        for (i, d) in pads.iter().enumerate() {
+            println!("  [{i}] {}", d.label());
+        }
+    }
+
+    if has(args, "--verbose") {
+        for d in &pads {
+            let axes = hidpad::axis_report(&d.path);
+            println!("  {}: {}", d.name, axes.join(", "));
+        }
+    }
+
+    if has(args, "--watch") {
+        let reader = hidpad::start(None, 12, true, true, hidpad::TriggerMode::Auto)?;
+        println!(
+            "reading {:?} ({}); move the sticks and press buttons for 5 s:",
+            reader.device.name, reader.layout_note
+        );
+        for _ in 0..50 {
+            let s = reader.snapshot();
+            println!(
+                "  lx={:<6} ly={:<6} rx={:<6} ry={:<6} lt={:<3} rt={:<3} buttons=0x{:04x}",
+                s.lx, s.ly, s.rx, s.ry, s.left_trigger, s.right_trigger, s.buttons
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    Ok(())
 }
 
 /// Keep the Steam `connect` value on `addr` for as long as the tunnel runs. The game

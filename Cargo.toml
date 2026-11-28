@@ -8,6 +8,14 @@ description = "GasGuzzlers Extreme: Steam P2P tunnel + dedicated-server settings
 name = "ggxnet"
 path = "src/main.rs"
 
+# The controller shim. Built as `xinput9_1_0.dll`, the name the engine imports, and
+# installed next to the game by `ggxnet pad --install`. The rlib is what `ggxnet pad`
+# uses to list and read pads.
+[lib]
+name = "xinput9_1_0"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
 [profile.release]
 opt-level = 2
 panic = "abort"

@@ -90,6 +90,36 @@ This was the most important find, because it means no menu has to be patched:
 
 So the join side is: point the game at a loopback address and let the tunnel carry it.
 
+## What the Steam `connect` value has to say
+
+Steam hands the host's `connect` rich-presence value to a friend's client in two
+ways, and the game reads it in two different places:
+
+* **game closed** — Steam appends the value to the command line, so it has to be a
+  CryEngine command: `+connect <address>`.
+* **game running** — Steam delivers `GameRichPresenceJoinRequested_t`, and
+  `GasGuzzlersPlugin.plugin` parses it at `0x1801d62f0`:
+  `sscanf(connect + 8, "%u:%u", &ip, &port)` followed by `Net_Connect(ip, port)`
+  (`0x1801d1850`). It skips the eight characters of `+connect` and needs two
+  *numbers*; if `sscanf` returns anything other than 2 it returns without
+  connecting. A dotted address yields one number, so the handler silently does
+  nothing — which is exactly what "accepting an invite with the game open does
+  nothing" looked like.
+
+`0x18021bdb0` is the game's own presence publisher: in its hosting state it builds
+`"+connect %u:%u"` from the packed address in its net object and calls
+`ISteamFriends::SetRichPresence("connect", …)`. So the published value has to be
+`+connect <packed-ipv4>:<port>`, and `ggxnet reach` prints the string it will send.
+
+## Controllers
+
+`Engine.dll` imports `XINPUT9_1_0.dll` (`XInputGetState`, `XInputSetState`,
+`XInputGetCapabilities`) and `DINPUT8.dll` (`DirectInput8Create`). The XInput import is
+the path the engine's pad code uses, so a DLL with that name in `Bin64` is what the
+game loads instead of the system one. This repo builds `xinput9_1_0.dll`: it forwards
+every call to `System32\xinput1_4.dll` and adds a HID-gamepad reader (`hidpad.rs`) for
+the pads Windows never puts in XInput at all.
+
 ## Steam is already half-wired
 
 `GasGuzzlersPlugin.plugin` imports from `steam_api64.dll`:

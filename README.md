@@ -20,14 +20,17 @@ How this was worked out, with the evidence for each claim, is in
   controls instead of hand-editing XML. Your settings persist between runs.
 * **Joining needs nothing installed.** *Go live* asks your router for a UDP port
   mapping, confirms it from the outside with STUN, and publishes the resulting public
-  address as your Steam `connect` command line (`+connect <ip>:<port>`, the shape the
-  game itself uses). A friend clicks **Join Game** and their untouched game dials you
-  directly.
+  address as your Steam `connect` command line — `+connect <packed-ip>:<port>`, the
+  exact string the game's own hosting code builds (`+connect %u:%u`). A friend clicks
+  **Join Game** and their untouched game dials you directly, whether it was closed
+  (Steam launches it with that command line) or already open (the game's own join
+  handler parses the same string).
 * **Agent fallback for double NAT.** Where no port can be opened (CGNAT, or a router
   that refuses UPnP) the resident agent still carries the same **Join Game** click
   over Steam P2P, with nothing to type.
 
-Nothing in the game install is modified. The rules live in the file the engine really
+Nothing in the game install is modified except, only if you ask for it, the optional
+controller shim described below. The rules live in the file the engine really
 reads — `%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml` —
 and the first save leaves a `.xml.orig` backup. `Bin64\GGDedicatedServer.xml` is only the
 shipped template and is left alone. The tool does not have to live inside the game
@@ -40,6 +43,31 @@ folder.
   `Host a game.cmd` ask for it on first run — it is remembered next to the exe.
 * Rust only if you want to rebuild. A prebuilt `ggxnet.exe` is included.
 * Any DLC content the server uses must be owned by **every** player, not just the host.
+
+## Controllers
+
+The engine imports exactly one controller API — `xinput9_1_0.dll` — so a newer pad that
+Windows presents as a plain HID gamepad (DualSense, DualShock, Switch Pro, 8BitDo and
+most third-party "Xbox" pads) never reaches the game at all, and the ones that do reach
+it can arrive with the wrong mapping. `ggxnet pad --install` puts a replacement
+`Bin64\xinput9_1_0.dll` next to the game. Every call is forwarded to the real XInput
+first, so a pad that already worked keeps working, and any HID gamepad is additionally
+decoded by its own HID usages into a proper XInput pad — sticks, triggers, d-pad and
+buttons, no per-model table.
+
+```
+ggxnet pad              what Windows has, and whether the shim is installed
+ggxnet pad --verbose    every axis the pad declares, with its raw range
+ggxnet pad --watch      5 s of live decoded state (move the sticks)
+ggxnet pad --install    copy the shim in and write Bin64\pad.ini
+ggxnet pad --remove     take it out again
+```
+
+`Bin64\pad.ini` holds the only things pads disagree about: which XInput slot the virtual
+pad answers on (`index=auto`, or `0`..`3`), `prefer_hid=1` to prefer the HID read over a
+Steam virtual pad on the same slot, the deadzone, Y inversion, and `trigger_mode` for a
+pad whose single spare axis is one trigger or both. Nothing in the game's code is
+patched: it calls the same four XInput functions and never knows the difference.
 
 ## Hosting
 
