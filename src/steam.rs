@@ -34,6 +34,17 @@ type AvailFn = unsafe extern "system" fn(*mut c_void, *mut u32, i32) -> i32;
 type ReadFn =
     unsafe extern "system" fn(*mut c_void, *mut c_void, u32, *mut u32, *mut u64, i32) -> i32;
 type AcceptFn = unsafe extern "system" fn(*mut c_void, u64) -> i32;
+type PresenceFn = unsafe extern "system" fn(*mut c_void, *const c_char, *const c_char) -> i32;
+type ClearPresenceFn = unsafe extern "system" fn(*mut c_void, *const c_char) -> i32;
+
+/// `ISteamFriends` rich presence. This is what puts "Join Game" next to the host's
+/// name in a friend's Steam list: the game advertises `<ip>:<port>` under the key
+/// `connect`, and a joiner's client dials whatever is there.
+struct Presence {
+    iface: *mut c_void,
+    set: PresenceFn,
+    clear: Option<ClearPresenceFn>,
+}
 
 const P2P_UNRELIABLE_NODELAY: i32 = 1;
 const P2P_RELIABLE: i32 = 2;
@@ -98,6 +109,7 @@ pub struct Steam {
     run_callbacks: RunCallbacksFn,
     steam_id: u64,
     friends: Option<Friends>,
+    presence: Option<Presence>,
     pub dll: PathBuf,
 }
 
@@ -298,8 +310,40 @@ impl Steam {
                 }
             };
 
+            // Rich presence lives on ISteamFriends too, but does not depend on the
+            // friend-list entry points, so it is resolved separately.
+            let presence = {
+                let p_acc = ["SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017"]
+                    .iter()
+                    .map(|n| sym(n))
+                    .find(|p| !p.is_null());
+                let p_set = sym("SteamAPI_ISteamFriends_SetRichPresence");
+                let p_clear = sym("SteamAPI_ISteamFriends_ClearRichPresence");
+                match p_acc {
+                    Some(acc) if !p_set.is_null() => {
+                        type AccessorFn = unsafe extern "system" fn() -> *mut c_void;
+                        let a: AccessorFn = std::mem::transmute(acc);
+                        let fi = a();
+                        if fi.is_null() {
+                            None
+                        } else {
+                            Some(Presence {
+                                iface: fi,
+                                set: std::mem::transmute(p_set),
+                                clear: if p_clear.is_null() {
+                                    None
+                                } else {
+                                    Some(std::mem::transmute(p_clear))
+                                },
+                            })
+                        }
+                    }
+                    _ => None,
+                }
+            };
+
             let steam_id = local_steam_id64().unwrap_or(0);
-            let s = Steam { api, iface, relay, run_callbacks, steam_id, friends, dll };
+            let s = Steam { api, iface, relay, run_callbacks, steam_id, friends, presence, dll };
 
             // Allow Valve's relay network so symmetric-NAT pairs still connect.
             if let Some(f) = s.relay {
@@ -311,6 +355,35 @@ impl Steam {
 
     pub fn callbacks(&self) {
         unsafe { (self.run_callbacks)() }
+    }
+
+    /// Publish what the "Join Game" button should dial. Steam keeps the value for
+    /// the account, so this works while the game itself is untouched and unaware.
+    pub fn set_presence(&self, key: &str, value: &str) -> Result<(), String> {
+        let p = self.presence.as_ref().ok_or_else(|| {
+            "rich presence needs the modern SDK (native/steam_api64.dll)".to_string()
+        })?;
+        let k = CString::new(key).map_err(|_| "key contains a NUL".to_string())?;
+        let v = CString::new(value).map_err(|_| "value contains a NUL".to_string())?;
+        let ok = unsafe { (p.set)(p.iface, k.as_ptr(), v.as_ptr()) };
+        if ok == 0 {
+            return Err("Steam rejected SetRichPresence".into());
+        }
+        Ok(())
+    }
+
+    pub fn clear_presence(&self, key: &str) -> Result<(), String> {
+        let p = self.presence.as_ref().ok_or_else(|| {
+            "rich presence needs the modern SDK (native/steam_api64.dll)".to_string()
+        })?;
+        let k = CString::new(key).map_err(|_| "key contains a NUL".to_string())?;
+        match p.clear {
+            Some(f) => {
+                unsafe { (f)(p.iface, k.as_ptr()) };
+                Ok(())
+            }
+            None => Err("this SDK has no ClearRichPresence".into()),
+        }
     }
 
     /// Pre-authorise a peer's session. Legacy P2P normally learns about pending

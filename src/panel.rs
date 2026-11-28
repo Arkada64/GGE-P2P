@@ -9,12 +9,16 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use crate::netcfg::{self, Field, Kind, GROUPS, VOTE_FIELDS};
+use crate::reach;
 use crate::steam;
 
 struct App {
     root: PathBuf,
     server: Mutex<Option<Child>>,
     tunnel: Mutex<Option<Child>>,
+    /// Result of the last reachability attempt, so the page can show the invite
+    /// address without probing the router on every reload.
+    reach: Mutex<Option<reach::Report>>,
 }
 
 fn peers_path(root: &Path) -> PathBuf {
@@ -41,6 +45,7 @@ pub fn serve(root: PathBuf, port: u16) -> Result<(), String> {
         root,
         server: Mutex::new(None),
         tunnel: Mutex::new(None),
+        reach: Mutex::new(None),
     });
 
     for stream in listener.incoming() {
@@ -131,18 +136,36 @@ fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
                 return Ok(());
             }
             "tunnel" => {
-                let m = start_tunnel(&app);
+                let m = start_tunnel(&app, None);
                 redirect(&mut s, &format!("/?note={}", urlencode(&m)))?;
                 return Ok(());
             }
             "go" => {
+                let port = server_port(&app);
+                // Ask the router first: the tunnel needs to know what to advertise.
+                let report = reach::probe(port);
+                let announce = report.join_address(port);
                 let a = start_server(&app);
-                let b = start_tunnel(&app);
-                redirect(&mut s, &format!("/?note={}", urlencode(&format!("{a} {b}"))))?;
+                let b = start_tunnel(&app, announce.as_deref());
+                let msg = match &announce {
+                    Some(addr) => format!(
+                        "{a} {b} Invite address {addr}: friends just click Join Game."
+                    ),
+                    None => format!("{a} {b} {}", report.advice()),
+                };
+                *app.reach.lock().unwrap() = Some(report);
+                redirect(&mut s, &format!("/?note={}", urlencode(&msg)))?;
                 return Ok(());
             }
             "stop" => {
                 stop_all(&app);
+                *app.reach.lock().unwrap() = None;
+                // A stale invite outlives the process, so clear it on the way out.
+                let exe = std::env::current_exe()
+                    .unwrap_or_else(|_| PathBuf::from("ggxnet.exe"));
+                let _ = Command::new(exe)
+                    .args(["presence", "--seconds", "1"])
+                    .status();
                 redirect(&mut s, "/?note=Stopped%20the%20server%20and%20tunnel.")?;
                 return Ok(());
             }
@@ -274,7 +297,14 @@ fn start_server(app: &App) -> String {
     }
 }
 
-fn start_tunnel(app: &App) -> String {
+fn server_port(app: &App) -> u16 {
+    let (_, vars) = netcfg::read_config(&app.root).unwrap_or_default();
+    vars.get("DedicatedServerPort")
+        .and_then(|(_, v)| v.trim().parse().ok())
+        .unwrap_or(3555)
+}
+
+fn start_tunnel(app: &App, announce: Option<&str>) -> String {
     let mut guard = app.tunnel.lock().unwrap();
     if let Some(c) = guard.as_mut() {
         if c.try_wait().ok().flatten().is_none() {
@@ -289,6 +319,9 @@ fn start_tunnel(app: &App) -> String {
     let mut cmd = Command::new(exe);
     cmd.creation_flags(0x0800_0000);
     cmd.arg("host").arg("--root").arg(&app.root).arg("--steam");
+    if let Some(addr) = announce {
+        cmd.arg("--announce").arg(addr);
+    }
     let ids: Vec<String> = peers(&app.root)
         .split(',')
         .map(|s| s.trim().to_string())
@@ -378,6 +411,32 @@ fn render(app: &App, note: &str) -> String {
         eprintln!("[panel] config read: {} vars", vars.len());
     }
     let port = vars.get("DedicatedServerPort").map(|(_, v)| v.clone()).unwrap_or_else(|| "3555".into());
+    let port_num: u16 = port.trim().parse().unwrap_or(3555);
+
+    // The invite address only exists once Go live has managed to open the port.
+    let join_html = match app
+        .reach
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|r| r.join_address(port_num))
+    {
+        Some(addr) => format!(
+            "<h2>Friends join with</h2><p class=\"addr\"><code>{}</code></p>\
+             <ol><li>They click <b>Join Game</b> next to your name in Steam.</li>\
+             <li>That is the whole thing: no files, nothing to install, nothing to type.</li></ol>\
+             <p style=\"margin:12px 0 0;color:var(--mut);font-size:13px\">Your router has the port open. \
+             If one friend still cannot connect, their own network is blocking outbound UDP.</p>",
+            esc(&addr)
+        ),
+        None => "<h2>Friends join with</h2>\
+            <ol><li>They run <code>ggxnet agent</code> once - it can start with Windows.</li>\
+            <li>They click <b>Join Game</b> next to your name in Steam.</li>\
+            <li>If that misses: <b>Multiplayer &rarr; CONNECT TO IP &rarr; 127.0.0.1</b>.</li></ol>\
+            <p style=\"margin:12px 0 0;color:var(--mut);font-size:13px\">Press <b>Go live</b> to try opening \
+            your router automatically. If it cannot, the invite address stays hidden and friends need the kit.</p>"
+            .to_string(),
+    };
 
     let mut groups_html = String::new();
     groups_html.push_str(&format!(
@@ -443,6 +502,7 @@ button:hover{{filter:brightness(1.12)}}
 aside .card{{position:sticky;top:76px}}
 code{{background:#0e1009;padding:2px 6px;border-radius:5px;font-family:Consolas,monospace;font-size:13px}}
 .ok{{color:var(--acc);font-weight:600}} .bad{{color:var(--bad);font-weight:600}}
+.addr code{{display:block;padding:10px 12px;background:#0e1009;border:1px solid #3d5a22;color:var(--acc);font-size:16px}}
 ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3c4}}
 @media(max-width:900px){{.wrap{{grid-template-columns:1fr}}aside .card{{position:static}}}}
 </style></head><body>
@@ -462,13 +522,8 @@ ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3
 <aside><section class="card">
 <h2>Live status</h2>
 <p style="margin:6px 0 14px">{steam}</p>
-<h2>Friends join with</h2>
-<ol>
-<li>They run <code>ggxnet agent</code> once - it can start with Windows.</li>
-<li>They click <b>Join Game</b> next to your name in Steam.</li>
-<li>If that misses: <b>Multiplayer &rarr; CONNECT TO IP &rarr; 127.0.0.1</b>.</li>
-</ol>
-<p style="margin:12px 0 0;color:var(--mut);font-size:13px">Game port <code>{port}</code>. No router or port-forward changes are needed.</p>
+{join}
+<p style="margin:12px 0 0;color:var(--mut);font-size:13px">Game port <code>{port}</code>.</p>
 </section></aside></div></body></html>"#,
         note = note_html,
         groups = groups_html,
@@ -478,7 +533,8 @@ ol{{padding-left:18px;margin:8px 0}} li{{margin:6px 0;font-size:13px;color:#cfd3
             }
             steam_status(app)
         },
-        port = esc(&port)
+        port = esc(&port),
+        join = join_html
     )
 }
 

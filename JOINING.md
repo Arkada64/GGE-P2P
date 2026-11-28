@@ -12,7 +12,22 @@ ports, install Rust, or edit any game files.
 * **The DLC the host has enabled.** Own it on your own account, or ask them to switch it
   off - otherwise you are disconnected with `DLC required`.
 
-## Set up once
+## Most of the time: nothing at all
+
+If the host tells you their panel shows a public address under **Friends join with**,
+there is nothing to install and nothing to run:
+
+1. Your friend hosts, and their game appears in your Steam friends list.
+2. Click **Join Game** next to their name.
+3. The game opens and connects straight to their machine.
+
+No agent, no folder, no address to type, no port forwarding on your side.
+
+## Otherwise: the agent
+
+The host's panel says so plainly when their router would not open a port — usually an
+ISP that puts them behind a NAT they do not control. Then the agent bridges the same
+click over Steam instead:
 
 1. Put this folder wherever you like. If it is not inside your GasGuzzlers Extreme
    install, the agent needs to be told where the game is — `Install Agent.cmd` asks
@@ -26,7 +41,7 @@ effect immediately as well as at every future login.
 Nothing is overwritten. The only file it may create is `steam_appid.txt`, which just
 tells Steam's API which app this is.
 
-## Join
+## Join with the agent
 
 1. Your friend hosts. You can see their game in your Steam friends list.
 2. Click **Join Game** next to their name.

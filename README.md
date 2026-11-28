@@ -18,9 +18,13 @@ How this was worked out, with the evidence for each claim, is in
 * **A UI for server-only rules.** Laps, mode, win conditions, bots, votes, rubber
   banding, admin list, DLC content and the rest of the `Network` VarSet, with typed
   controls instead of hand-editing XML. Your settings persist between runs.
-* **Steam-native joining.** A resident agent waits on the port the game expects; when
-  the game asks for a host it resolves whoever is hosting from your Steam friend list.
-  So players just click **Join Game** in Steam.
+* **Joining needs nothing installed.** *Go live* asks your router for a UDP port
+  mapping, confirms it from the outside with STUN, and publishes the resulting public
+  address as your Steam `connect` value. A friend clicks **Join Game** and their
+  untouched game dials you directly.
+* **Agent fallback for double NAT.** Where no port can be opened (CGNAT, or a router
+  that refuses UPnP) the resident agent still carries the same **Join Game** click
+  over Steam P2P, with nothing to type.
 
 Nothing in the game install is modified apart from `Bin64/GGDedicatedServer.xml`, and
 the first save leaves a `.xml.orig` backup. The tool does not have to live inside the
@@ -39,13 +43,19 @@ game folder.
 1. Run **`Host a game.cmd`**. The settings page opens at `http://127.0.0.1:8099/`.
 2. Set your rules. Optional: fill **Players allowed in**, and tick **Block Full Metal
    Frenzy / Zombie** if anyone joining does not own those DLCs.
-3. Press **Go live**, then start the game: **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
+3. Press **Go live**. The panel either shows the public address it published under
+   **Friends join with** — friends then need nothing at all — or says why it could not
+   open the port. Then start the game: **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
 
 ## Joining
 
-Once, per player: **`Install Agent.cmd`** — a per-user autostart entry, no admin
-rights. After that, click **Join Game** next to the host's name in Steam and the game
-opens connected.
+If the host's panel shows a public address under **Friends join with**, do nothing:
+click **Join Game** next to their name in Steam and the game opens connected. The
+host's router forwards the traffic; there is no agent, no kit and no address to type.
+
+Only when the host's panel says it could not open a port — their ISP puts them behind
+a NAT they do not control — do you need the agent: **`Install Agent.cmd`** once, a
+per-user autostart entry, no admin rights. After that, **Join Game** works the same way.
 
 The agent binds `127.0.0.1:3555` and idles. It only asks Steam who is hosting when the
 game actually sends its first packet, so no host has to be configured in advance.

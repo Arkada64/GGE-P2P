@@ -1,7 +1,9 @@
 //! GGXNet - GasGuzzlers Extreme: Steam P2P tunnel + dedicated-server settings panel.
 //!
 //!   ggxnet panel  [--root DIR] [--port 8099]   open the settings panel
-//!   ggxnet host   [--steam|--loopback] [--server-port 3555]
+//!   ggxnet host   [--steam|--loopback] [--server-port 3555] [--announce ip:port]
+//!   ggxnet reach  [--server-port 3555]        can the internet dial this machine?
+//!   ggxnet presence [--set ip:port | --clear] what the Steam Join Game button dials
 //!   ggxnet join   --peer <steamid64> [--local-port 3555] [--steam]
 //!   ggxnet selftest                            verify the relay end to end
 //!   ggxnet vars                                list every editable server rule
@@ -10,6 +12,7 @@
 mod joinlink;
 mod netcfg;
 mod panel;
+mod reach;
 mod steam;
 mod tunnel;
 mod udplink;
@@ -100,6 +103,42 @@ fn main() {
             }
             Err(e) => Err(e),
         },
+        "reach" => {
+            let port = server_port(&root, &args);
+            let r = reach::probe(port);
+            for line in r.lines(port) {
+                println!("{line}");
+            }
+            match r.join_address(port) {
+                Some(a) => {
+                    println!("join address {a} - an invite carrying this needs nothing at the other end")
+                }
+                None => println!("join address none - {}", r.advice()),
+            }
+            Ok(())
+        }
+        "presence" => (|| -> Result<(), String> {
+            let s = steam::Steam::init(None, &root)?;
+            match flag(&args, "--set") {
+                Some(addr) => {
+                    s.set_presence("connect", &addr)?;
+                    println!("[presence] Steam Join Game now points at {addr}");
+                }
+                None => {
+                    s.clear_presence("connect")?;
+                    println!("[presence] Steam Join Game cleared");
+                }
+            }
+            // The Steam client publishes presence asynchronously; stay alive briefly
+            // so the value is on the account's record before this process exits.
+            let secs: u64 = flag(&args, "--seconds").and_then(|v| v.parse().ok()).unwrap_or(3);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+            while std::time::Instant::now() < until {
+                s.callbacks();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Ok(())
+        })(),
         "verify" => cmd_verify(&root),
         "vars" => {
             for g in netcfg::GROUPS {
@@ -359,6 +398,10 @@ fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
         .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
         .unwrap_or_default();
     let link = build_link(root, args)?;
+    if let Some(public) = flag(args, "--announce") {
+        let root = root.to_path_buf();
+        std::thread::spawn(move || pin_presence(root, public));
+    }
     println!("[host] forwarding peer traffic to the game server on {addr}");
     println!("[host] share your SteamID64 {} with friends", link.local_id());
     if !allow.is_empty() {
@@ -366,6 +409,31 @@ fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
     }
     let stop = Arc::new(AtomicBool::new(false));
     tunnel::run_host(link, addr, allow, stop).map_err(|e| format!("host tunnel: {e}"))
+}
+
+/// Keep the Steam `connect` value on `addr` for as long as the tunnel runs. The game
+/// rewrites its own presence when it changes scenes, so this is re-applied rather
+/// than set once. A joiner's client dials whatever is in that field.
+fn pin_presence(root: PathBuf, addr: String) {
+    let s = match steam::Steam::init(None, &root) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[presence] {e}");
+            return;
+        }
+    };
+    match s.set_presence("connect", &addr) {
+        Ok(()) => println!("[presence] Steam Join Game now points at {addr}"),
+        Err(e) => {
+            eprintln!("[presence] {e}");
+            return;
+        }
+    }
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        s.callbacks();
+        let _ = s.set_presence("connect", &addr);
+    }
 }
 
 /// Resolve the host from the Steam friend list: whoever is currently in GasGuzzlers
