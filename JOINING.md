@@ -38,8 +38,8 @@ If Steam's button does not appear, or the game asks for an address:
 
 ## If you would rather not install the agent
 
-Double-click `Join.cmd` instead, and leave its window open while you play. Press Enter
-to connect to whichever Steam friend is hosting, or paste a SteamID64. It prints
+Double-click `Join a game.cmd` instead, and leave its window open while you play. Press
+Enter to connect to whichever Steam friend is hosting, or paste a SteamID64. It prints
 the same information:
 
    ```

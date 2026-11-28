@@ -16,7 +16,7 @@ if exist dist rmdir /s /q dist
 mkdir "%OUT%" || goto :failed
 
 copy /Y "ggxnet.exe" "%OUT%\" >nul || goto :failed
-copy /Y "Join.cmd"   "%OUT%\" >nul || goto :failed
+copy /Y "Join a game.cmd"   "%OUT%\" >nul || goto :failed
 copy /Y "Install Agent.cmd"   "%OUT%\" >nul || goto :failed
 copy /Y "Uninstall Agent.cmd" "%OUT%\" >nul || goto :failed
 copy /Y "JOINING.md" "%OUT%\README.md" >nul || goto :failed

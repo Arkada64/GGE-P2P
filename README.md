@@ -1,71 +1,69 @@
 # GGXNet
 
-Steam P2P transport plus a settings panel for **GasGuzzlers Extreme**, so a session
-no longer needs a port-forwarded dedicated server and a master server that has been
-dead for years.
+Steam-native multiplayer for **GasGuzzlers Extreme** (app id 243800). No port
+forwarding, no master server (the original one has been dead for years), no IP
+addresses to type, and no console windows.
 
 How this was worked out, with the evidence for each claim, is in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+[ARCHITECTURE.md](ARCHITECTURE.md). What a joining player needs is in
+[JOINING.md](JOINING.md).
 
 ## What it does
 
 * **No port forwarding.** The game's UDP traffic is carried over Steam P2P, including
-  Valve's relay network for pairs behind symmetric NAT.
+  Valve's relay network for pairs behind symmetric NAT. Both ends sit on
+  `127.0.0.1`, which is the only address anyone ever types.
+* **One-button hosting.** *Go live* saves your rules, starts `GGDedicatedServer.exe`
+  and starts the tunnel — both without console windows.
 * **A UI for server-only rules.** Laps, mode, win conditions, bots, votes, rubber
-  banding, admin list and the rest of the `Network` VarSet, with typed controls and
-  descriptions instead of hand-editing XML.
-* **One-click hosting.** The panel writes the config, starts `GGDedicatedServer.exe`
-  and starts the tunnel.
+  banding, admin list, DLC content and the rest of the `Network` VarSet, with typed
+  controls instead of hand-editing XML. Your settings persist between runs.
+* **Steam-native joining.** A resident agent waits on the port the game expects; when
+  the game asks for a host it resolves whoever is hosting from your Steam friend list.
+  So players just click **Join Game** in Steam.
 
-Nothing in the game install is modified. The only write is
-`Bin64/GGDedicatedServer.xml`, and the first save leaves a `.xml.orig` backup.
+Nothing in the game install is modified apart from `Bin64/GGDedicatedServer.xml`, and
+the first save leaves a `.xml.orig` backup. The tool does not have to live inside the
+game folder.
 
 ## Requirements
 
 * Windows x64, Steam running and signed in, owning app id **243800**.
-* The game installed. The tool does **not** have to live inside the game folder:
-  run `ggxnet root "C:\path\to\GasGuzzlersExtreme"` once and it is remembered next to
-  the exe. `Start Panel.cmd` asks for the path on first run.
+* The game installed. Run `ggxnet root "C:\path\to\GasGuzzlersExtreme"` once, or let
+  `Host a game.cmd` ask for it on first run — it is remembered next to the exe.
 * Rust only if you want to rebuild. A prebuilt `ggxnet.exe` is included.
+* Any DLC content the server uses must be owned by **every** player, not just the host.
 
 ## Hosting
 
-1. Run `Start Panel.cmd`. The settings page opens at `http://127.0.0.1:8099/`.
-2. Put your friends' SteamID64s in **Players allowed in** (comma separated).
-3. Set your rules, then press **Start dedicated server**, then **Start tunnel**.
-4. Start the game: **Multiplayer -> CONNECT TO IP -> `127.0.0.1`**.
+1. Run **`Host a game.cmd`**. The settings page opens at `http://127.0.0.1:8099/`.
+2. Set your rules. Optional: fill **Players allowed in**, and tick **Block Full Metal
+   Frenzy / Zombie** if anyone joining does not own those DLCs.
+3. Press **Go live**, then start the game: **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
 
 ## Joining
 
-Run `ggxnet agent` once and leave it resident:
+Once, per player: **`Install Agent.cmd`** — a per-user autostart entry, no admin
+rights. After that, click **Join Game** next to the host's name in Steam and the game
+opens connected.
+
+The agent binds `127.0.0.1:3555` and idles. It only asks Steam who is hosting when the
+game actually sends its first packet, so no host has to be configured in advance.
+**CONNECT TO IP → `127.0.0.1`** works identically if the Steam button is missing.
+
+`Join a game.cmd` is the no-install option: keep its window open and press Enter.
+`ggxnet join --peer <steamid64>` is for a public session where you are not Steam
+friends.
+
+## Where the game is
 
 ```
-ggxnet agent                 # binds 127.0.0.1:3555 and waits
+ggxnet root                       # print the remembered folder
+ggxnet root "C:\...\GasGuzzlersExtreme"
 ```
 
-It sits idle until the game actually asks for a host, then resolves whoever is hosting
-from the Steam friend list and bridges the session. Nothing is configured in advance,
-so the player just clicks **Join Game** next to your name in Steam — the game publishes
-its own lobby, so that path exists without any help from us. **CONNECT TO IP ->
-`127.0.0.1`** works identically as a fallback.
-
-`Join.cmd` still exists for a one-off join without the resident agent, and
-`ggxnet join --peer <steamid64>` for a public session where you are not Steam friends.
-
-```
-ggxnet.exe join --peer 76561198439830025 --root ..
-```
-
-The join tunnel listens on `127.0.0.1:3555`, the port the game expects, so the only
-address you ever type is the loopback one.
-
-### Packaging a kit for someone else
-
-`pack-joiner.cmd` builds `dist/GGE-P2P-Joiner.zip`: the exe, the join launcher and
-[JOINING.md](JOINING.md) rendered as `README.md`, plus `native/steam_api64.dll` if you
-have one. Send that zip to whoever is joining. They drop the folder inside their game
-install next to `Bin64`, run `Join.cmd`, paste your SteamID64 and connect to
-`127.0.0.1`. Nothing else is needed on their side.
+Only `panel`, `host`, `vars` and `verify` need the install at all. The agent, `join`,
+`friends` and the autostart installer run from any folder.
 
 ## Commands
 
@@ -77,6 +75,7 @@ ggxnet host    [--allow id,id] [--server-port 3555]     host-side tunnel
 ggxnet join    --peer <steamid64> [--local-port 3555]   join-side tunnel
 ggxnet join    --auto [--local-port 3555]               join the friend who is in game
 ggxnet agent   [--local-port 3555]                      resident joiner: waits, then joins
+ggxnet agent   --install | --uninstall                  start with Windows, or stop that
 ggxnet friends                                          who on your list is in game
 ggxnet host --transport udp --bind 127.0.0.1:3558 --server-port 3555
 ggxnet join --transport udp --connect 127.0.0.1:3558 --local-port 3555
@@ -86,6 +85,12 @@ ggxnet vars                                             list editable server rul
 ggxnet steamidle | steampoll                            SDK stability diagnostics
 ```
 
+## Packaging a kit for someone else
+
+`pack-joiner.cmd` builds `dist/GGE-P2P-Joiner.zip`: the exe, `Join a game.cmd`,
+`Install Agent.cmd`, `Uninstall Agent.cmd`, [JOINING.md](JOINING.md) as `README.md`,
+and `native/steam_api64.dll`. Send that zip to whoever is joining.
+
 ## Testing without a second person
 
 `ggxnet verify` runs three stages and prints PASS/SKIP for each: the in-memory relay,
@@ -94,16 +99,16 @@ Steam init + P2P send.
 
 Beyond that, you can drive the real game locally:
 
-**1. Game loop with no tunnel at all.** Panel -> **Start dedicated server**, launch the
-game, **Multiplayer -> CONNECT TO IP -> `127.0.0.1`**. If you land in the lobby, then
-the settings the panel wrote, the server, and the game's connect path all work. This
-is the single most useful check and needs nothing else.
+**1. Game loop with no tunnel at all.** Press **Go live**, launch the game,
+**Multiplayer → CONNECT TO IP → `127.0.0.1`**. Landing in the lobby proves the settings
+the panel wrote, the server launch and the game's connect path. The single most useful
+check.
 
-**2. The whole tunnel with the real game, still on one PC.** Put the server on a
-spare port so the join side can own 3555:
+**2. The whole tunnel with the real game, still on one PC.** Put the server on a spare
+port so the join side can own 3555:
 
 ```
-# 1. set DedicatedServerPort = 3556 in the panel, start the server
+# 1. set DedicatedServerPort = 3556 in the panel, press Go live
 # 2. host side, forwarding to that server
 ggxnet host --transport udp --bind 127.0.0.1:3558 --server-port 3556
 # 3. join side, listening on the port the game expects
@@ -111,63 +116,65 @@ ggxnet join --transport udp --connect 127.0.0.1:3558 --local-port 3555
 # 4. in game: CONNECT TO IP -> 127.0.0.1
 ```
 
-That path exercises real ENet traffic through both tunnel processes and the game's
-own netcode. The only piece it skips is Valve's transport.
+That exercises real ENet traffic through both tunnel processes and the game's netcode.
+The only piece it skips is Valve's transport.
 
-**3. What genuinely needs a second Steam identity.** P2P is addressed by SteamID, so
-one account cannot talk to itself. The cheapest options are a free second account on a
-second Windows user session or a VM, a spare laptop, or one friend for five minutes.
-Nothing else in the tool needs them.
+**3. What genuinely needs a second Steam identity.** P2P is addressed by SteamID, so one
+account cannot talk to itself. A spare laptop, a VM, or one friend for five minutes.
 
-If it turns out app 243800 has P2P disabled on Valve's side, `--transport udp` is
-already the fallback: run the host side on any machine with a reachable UDP port (a
-forwarded port, or a cheap relay/VPS) and point joins at it. Same tool, same panel,
-no Steam transport.
+If app 243800 turns out to have P2P disabled on Valve's side, `--transport udp` is the
+fallback: run the host side anywhere with a reachable UDP port and point joins at it.
 
 ## The bundled Steam library
 
 `native/steam_api64.dll` is Valve's current redistributable (`SteamNetworking006`,
-shipped inside the Steamworks SDK, obtained here via the `Facepunch.Steamworks.Library`
-NuGet package). The tool prefers it over the game's 2013 DLL because that old build
-faults when polled repeatedly in a long-lived process.
+obtained via the `Facepunch.Steamworks.Library` NuGet package). The tool prefers it over
+the game's 2013 DLL, which faults when polled repeatedly in a long-lived process.
 
 It is **not committed to this repository** — it is not ours to publish. Without it the
-tool falls back to the `steam_api64.dll` the game already ships in `Bin64`, which works
-for joining and for short runs. Drop your own copy into `native/` for the stable
-hosting path; see [native/README.md](native/README.md).
+tool falls back to the `Bin64/steam_api64.dll` the game ships; that works for short
+runs, but the resident agent can exit on the legacy path, so the joiner kit bundles it.
+See [native/README.md](native/README.md).
 
-`ggxnet` detects which one it loaded and reports it: `flat (modern SDK)` or
-`vtable (2013 SDK)`. The legacy path still works for short runs and is kept so the
-tool is useful without the newer DLL, but hosting over it is not reliable.
+`ggxnet` reports which one it loaded: `flat (modern SDK)` or `vtable (2013 SDK)`.
+
+## Before you start the server yourself
+
+`Bin64/steam_appid.txt` must exist when `GGDedicatedServer.exe` is not launched by
+Steam. Without it the server's Steam context never initialises — no DLC check, no
+per-client auth — and it shuts itself down after a couple of minutes, which players
+experience as being kicked. The panel writes the file for you; a manual launch needs
+it too.
 
 ## What has been verified
 
 * `ggxnet verify` — in-memory relay, **two separate processes over real UDP sockets**
   with two simulated clients, and Steam init + P2P send. All three pass.
 * `ggxnet selftest` — two isolated client streams plus a 1905-byte datagram relayed
-  through the full host/join tunnel pair. **Passes.**
-* Steam init on app 243800 with both DLLs; entry points resolved and a P2P send
-  accepted (`P2P send path OK via flat (modern SDK)` / `via vtable (2013 SDK)`).
-* `host` and `join` each stayed alive for 10 s under the modern DLL, with the Steam
-  callback pump enabled at 60 Hz.
-* The panel: page renders (58 inputs, 61 config vars), save returns 303, the value is
-  written, the var count is unchanged (142 -> 142), and the `.xml.orig` backup appears.
-* The real game connecting to the server the panel starts (`Multiplayer -> CONNECT TO
-  IP -> 127.0.0.1`) and reaching the lobby. **Confirmed in play**, so the config the
-  panel writes, the dedicated server launch and the game's direct-connect path are all
-  good.
+  through the full host/join tunnel pair.
+* Steam init on app 243800 with both DLLs, with a P2P send accepted.
+* The real game connecting to the server the panel starts, reaching the lobby.
+* **The game publishes its own Steam lobby**: a host shows *Invite to Game*, and a
+  second person sees *Join Game* next to their name — confirmed with two accounts.
+* Friend discovery: 99 friends enumerated with correct names and SteamIDs, and
+  cross-app detection (`GetFriendGamePlayed`) reporting which game each is in.
+* The panel: one-button launch brings up the server on 3555 plus the tunnel; both are
+  spawned without console windows; page renders and saves with the `.xml.orig` backup.
+* Root-free operation from outside the install: `root`, `agent --install/--uninstall`,
+  `panel` and `verify` all work from an unrelated folder.
 
 ## What has not been verified
 
-* A real two-machine, two-account Steam P2P session. Transport, interface binding,
-  relay flag and session acceptance are in place, but actual cross-machine delivery
-  is unproven here.
+* **A completed two-machine join.** The lobby and the *Join Game* button are real, but
+  whether Steam hands the joining client an address our agent can intercept — or the
+  host's LAN address — is unproven. That decides whether the last piece is a redirect
+  or nothing at all.
 * Whether app 243800 has P2P enabled on Valve's side. The game imports
   `SteamNetworking`, which strongly suggests it does.
-* The game talking *through the tunnel* (rather than straight to a local server).
-  The transport below the game is verified; the game-over-tunnel hop is not.
-* The game's own version check (`MULTIPLAYER_WRONG_VERSION`) still requires identical
-  builds, and its DLC checks are untouched.
+* The game talking *through the tunnel* rather than straight to a local server. The
+  transport below the game is verified; the game-over-tunnel hop is not.
+* The game's own version check (`MULTIPLAYER_WRONG_VERSION`) still needs identical
+  builds.
 
 ## Rebuilding
 
@@ -177,6 +184,10 @@ cargo build --release --offline
 copy target\release\ggxnet.exe ggxnet.exe
 ```
 
-No external crates, so it builds without network access.
+No external crates, so it builds without network access. Then `pack-joiner.cmd` to
+rebuild the joiner kit.
+
 `tools/pe_inspect.py` and `tools/dump_syms.py` are the PE/export dumpers used for the
-analysis in ARCHITECTURE.md.
+analysis in ARCHITECTURE.md; `tools/probe_friends.py` is the ctypes probe that settled
+the `CSteamID` return convention; `tools/set_repo_meta.py` sets this repo's description
+and topics.
