@@ -121,8 +121,10 @@ fn main() {
             let s = steam::Steam::init(None, &root)?;
             match flag(&args, "--set") {
                 Some(addr) => {
-                    s.set_presence("connect", &addr)?;
-                    println!("[presence] Steam Join Game now points at {addr}");
+                    let line = connect_line(&addr);
+                    s.set_presence("connect", &line)?;
+                    s.set_presence("status", &format!("Hosting {addr}"))?;
+                    println!("[presence] Steam Join Game now sends '{line}'");
                 }
                 None => {
                     s.clear_presence("connect")?;
@@ -413,6 +415,15 @@ fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
     tunnel::run_host(link, addr, allow, stop).map_err(|e| format!("host tunnel: {e}"))
 }
 
+/// Steam's `connect` presence is the *command line* a friend's game is handed, not a
+/// bare address, and this game's own format string is `+connect <ip>:<port>` - so that
+/// is what gets published. A bare `ip:port` makes the Steam client treat the invite as
+/// a server-browser entry it cannot identify, which is the "app id specified by server
+/// is invalid" dialog.
+fn connect_line(addr: &str) -> String {
+    format!("+connect {addr}")
+}
+
 /// Keep the Steam `connect` value on `addr` for as long as the tunnel runs. The game
 /// rewrites its own presence when it changes scenes, so this is re-applied rather
 /// than set once. A joiner's client dials whatever is in that field.
@@ -424,17 +435,21 @@ fn pin_presence(root: PathBuf, addr: String) {
             return;
         }
     };
-    match s.set_presence("connect", &addr) {
-        Ok(()) => println!("[presence] Steam Join Game now points at {addr}"),
+    let line = connect_line(&addr);
+    let status = format!("Hosting {addr}");
+    match s.set_presence("connect", &line) {
+        Ok(()) => println!("[presence] Steam Join Game now sends '{line}'"),
         Err(e) => {
             eprintln!("[presence] {e}");
             return;
         }
     }
+    let _ = s.set_presence("status", &status);
     loop {
         std::thread::sleep(std::time::Duration::from_secs(2));
         s.callbacks();
-        let _ = s.set_presence("connect", &addr);
+        let _ = s.set_presence("connect", &line);
+        let _ = s.set_presence("status", &status);
     }
 }
 

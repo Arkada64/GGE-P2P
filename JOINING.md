@@ -23,6 +23,12 @@ there is nothing to install and nothing to run:
 
 No agent, no folder, no address to type, no port forwarding on your side.
 
+If Steam answers that click with *"app id specified by server is invalid"*, its own
+server browser refused the hand-off before the game was told anything. The host's panel
+shows the address under **Friends join with**; the game's console accepts it directly:
+open the console (`` ` ``) and type `connect <address>` — for example
+`connect 203.0.113.7:3555`. That path skips Steam entirely.
+
 ## Otherwise: the agent
 
 The host's panel says so plainly when their router would not open a port — usually an

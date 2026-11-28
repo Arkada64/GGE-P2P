@@ -20,8 +20,9 @@ How this was worked out, with the evidence for each claim, is in
   controls instead of hand-editing XML. Your settings persist between runs.
 * **Joining needs nothing installed.** *Go live* asks your router for a UDP port
   mapping, confirms it from the outside with STUN, and publishes the resulting public
-  address as your Steam `connect` value. A friend clicks **Join Game** and their
-  untouched game dials you directly.
+  address as your Steam `connect` command line (`+connect <ip>:<port>`, the shape the
+  game itself uses). A friend clicks **Join Game** and their untouched game dials you
+  directly.
 * **Agent fallback for double NAT.** Where no port can be opened (CGNAT, or a router
   that refuses UPnP) the resident agent still carries the same **Join Game** click
   over Steam P2P, with nothing to type.
