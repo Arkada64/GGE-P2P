@@ -73,7 +73,7 @@ dedicated server. Three existing mechanisms are combined instead:
    router that refuses UPnP — the joiner's resident agent carrying the same **Join Game**
    click over P2P is the fallback.
 
-"Modded" therefore means: a settings editor for the stock server, a correct presence
+"Modded" therefore means: the stock server driven by its own launcher, a correct presence
 string, and a relay. The evidence for each claim, with addresses and offsets, is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -83,14 +83,14 @@ multiplayer.
 
 ## What it does
 
-* **One-button hosting.** *Go live* saves your rules, starts the dedicated server, opens
-  the port if it can, and publishes the invite — all without console windows.
+* **Hosting in the game's own launcher.** Menu option 1 opens the Dedicated Server
+  Launcher the game ships. Press Start there and the tool takes over: opens the port if
+  it can, publishes the invite, keeps the tunnel up, and lets go when you stop.
 * **Joining needs no setup.** Click **Join Game**; the game opens connected whether it
   was closed or already running.
-* **A UI for server-only rules.** Laps, mode, win conditions, bots, votes, rubber
-  banding, admin list, DLC content and the rest of the `Network` VarSet, with typed
-  controls instead of hand-editing XML. Saves leave a `.xml.orig` backup, and setting
-  changes survive a restart.
+* **The whole rule set, where it belongs.** Laps, mode, win conditions, bots, votes,
+  rubber banding, admin and ban lists and the rest live in the server's own config, set in
+  the launcher. `ggxnet vars` lists every one with its type and what it does.
 * **No port forwarding.** Hosting falls back to the resident agent when the router will
   not cooperate.
 
@@ -113,6 +113,11 @@ multiplayer.
 3. Start GasGuzzlers and pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**. The invite
    goes live while the game runs; close the server or the launcher and the tool closes the
    tunnel and withdraws the invite.
+
+If someone joining does not own Full Metal Frenzy or Zombie content, the server has to run
+without it: with the server stopped, set `DoNotUseFMFDLC` / `DoNotUseFMZDLC` to `1` in
+`%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml`. The launcher
+has no switch for those two, and this tool no longer writes that file.
 
 ## Joining
 
@@ -211,6 +216,10 @@ port and point joins at it.
 
 ```
 src/            the tool (no external crates; cargo build --release --offline)
+src/launcher.rs hosting: open the game's launcher, attach to the server it starts
+src/netcfg.rs   read the dedicated server's config (rules list, game port)
+src/reach.rs    UPnP / NAT-PMP / STUN: can the internet dial this port?
+src/tunnel.rs   the Steam P2P relay
 src/lib.rs      the controller shim, built as xinput9_1_0.dll
 src/hidpad.rs   HID gamepad decoding for the shim
 native/         place Valve's steam_api64.dll here (not committed - see native/README.md)

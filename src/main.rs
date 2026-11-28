@@ -1,5 +1,6 @@
-//! GGXNet - GasGuzzlers Extreme: Steam P2P tunnel + dedicated-server settings panel.
+//! GGXNet - GasGuzzlers Extreme: host through the game's own launcher, join over Steam.
 //!
+//!   ggxnet                                    no arguments: the double-click menu
 //!   ggxnet launch                             open the server's own launcher and host
 //!   ggxnet host   [--steam|--loopback] [--server-port 3555] [--announce ip:port]
 //!   ggxnet reach  [--server-port 3555]        can the internet dial this machine?
@@ -8,6 +9,8 @@
 //!   ggxnet join   --peer <steamid64> [--local-port 3555] [--steam]
 //!   ggxnet selftest                            verify the relay end to end
 //!   ggxnet vars                                list every editable server rule
+//!   ggxnet pack                                rebuild the joiner kit in dist/
+//!   ggxnet root   [DIR|--ask]                  where the game is installed
 //!   ggxnet steamid                             check Steam and print your ID
 
 mod joinlink;
