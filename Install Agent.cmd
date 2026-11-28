@@ -8,6 +8,25 @@ if not exist "ggxnet.exe" (
   exit /b 1
 )
 
+rem The agent does not need the game itself, but it does need to know where Steam can
+rem find the app. Ask once if this folder is not inside the install.
+ggxnet.exe root >nul 2>&1
+if errorlevel 1 (
+  echo.
+  echo Where is GasGuzzlers Extreme installed?
+  echo Steam -^> right click the game -^> Manage -^> Browse local files
+  echo.
+  set /p GAMEDIR=Folder path: 
+  ggxnet.exe root "%GAMEDIR%"
+  if errorlevel 1 (
+    echo.
+    echo That folder was not recognised. Look for the one containing Bin64 .
+    pause
+    exit /b 1
+  )
+  echo.
+)
+
 echo This makes GasGuzzlers Extreme joins automatic:
 echo   * the agent starts with Windows
 echo   * it waits quietly on 127.0.0.1:3555

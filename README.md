@@ -23,7 +23,9 @@ Nothing in the game install is modified. The only write is
 ## Requirements
 
 * Windows x64, Steam running and signed in, owning app id **243800**.
-* The game installed; this folder lives inside it.
+* The game installed. The tool does **not** have to live inside the game folder:
+  run `ggxnet root "C:\path\to\GasGuzzlersExtreme"` once and it is remembered next to
+  the exe. `Start Panel.cmd` asks for the path on first run.
 * Rust only if you want to rebuild. A prebuilt `ggxnet.exe` is included.
 
 ## Hosting
@@ -68,6 +70,7 @@ install next to `Bin64`, run `Join.cmd`, paste your SteamID64 and connect to
 ## Commands
 
 ```
+ggxnet root    [DIR]                                    remember/print the game folder
 ggxnet panel   [--root DIR] [--port 8099] [--no-open]   settings panel
 ggxnet verify                                           prove everything testable alone
 ggxnet host    [--allow id,id] [--server-port 3555]     host-side tunnel

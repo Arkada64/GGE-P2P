@@ -23,15 +23,42 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().cloned().unwrap_or_else(|| "panel".into());
 
+    // Only these actually read or write the install. Everything else (the joiner
+    // agent, discovery, install/uninstall) must work from any folder.
+    const NEEDS_ROOT: &[&str] = &["panel", "host", "vars", "verify"];
     let root = match netcfg::find_game_root(flag_path(&args, "--root")) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(2);
+            if NEEDS_ROOT.contains(&cmd.as_str()) {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+            PathBuf::new()
         }
     };
 
     let result = match cmd.as_str() {
+        "root" => match args.get(1) {
+            Some(p) => match netcfg::save_root(std::path::Path::new(p)) {
+                Ok(abs) => {
+                    println!("game folder set to {}", abs.display());
+                    println!("no arguments are needed from now on");
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            None => match netcfg::saved_root() {
+                Some(p) => {
+                    println!("game folder: {}", p.display());
+                    Ok(())
+                }
+                None => Err(
+                    "no game folder remembered.\n       \
+                     Run: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
+                        .into(),
+                ),
+            },
+        },
         "panel" => {
             let port: u16 = flag(&args, "--port").and_then(|v| v.parse().ok()).unwrap_or(8099);
             panel::prepare(&root);

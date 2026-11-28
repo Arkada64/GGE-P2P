@@ -14,8 +14,10 @@ ports, install Rust, or edit any game files.
 
 ## Set up once
 
-1. Put this folder inside your GasGuzzlers Extreme install, next to `Bin64`.
-   (`Steam -> right click the game -> Manage -> Browse local files` opens it.)
+1. Put this folder wherever you like. If it is not inside your GasGuzzlers Extreme
+   install, the agent needs to be told where the game is — `Install Agent.cmd` asks
+   for the folder once, or run `ggxnet.exe root "C:\...\GasGuzzlersExtreme"`
+   (`Steam -> right click the game -> Manage -> Browse local files` opens it).
 2. Double-click **`Install Agent.cmd`** and press a key when it finishes.
 
 That is the whole setup. It is a per-user setting, so no admin rights, and it takes

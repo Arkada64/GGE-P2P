@@ -149,7 +149,50 @@ pub const VOTE_FIELDS: &[Field] = &[
     Field { name: "VoteFlagRemoveAllBots", label: "Remove all bots", kind: Kind::Check, help: "" },
 ];
 
-/// Locate the server executable, walking up from the current exe if needed.
+/// True if `p` looks like a GasGuzzlers Extreme install.
+pub fn is_game_root(p: &Path) -> bool {
+    p.join("Bin64").join("GGDedicatedServer.exe").is_file()
+}
+
+/// Where the remembered game folder lives: next to the tool, so the tool can sit
+/// anywhere and still find the install.
+pub fn root_file() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join("root.txt"))
+}
+
+pub fn saved_root() -> Option<PathBuf> {
+    let f = root_file()?;
+    let text = std::fs::read_to_string(f).ok()?;
+    let p = PathBuf::from(text.trim());
+    if is_game_root(&p) {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+/// Remember an install so no future run needs `--root` or a special working directory.
+pub fn save_root(p: &Path) -> Result<PathBuf, String> {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().map_err(|e| e.to_string())?.join(p)
+    };
+    if !is_game_root(&abs) {
+        return Err(format!(
+            "{} does not look like GasGuzzlers Extreme (no Bin64/GGDedicatedServer.exe)",
+            abs.display()
+        ));
+    }
+    let file = root_file().ok_or("cannot work out where this exe lives")?;
+    std::fs::write(&file, format!("{}\n", abs.display()))
+        .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    Ok(abs)
+}
+
+/// Locate the game: explicit flag, then the working directory, then the remembered
+/// folder, then a short walk up from the exe.
 pub fn find_game_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
         return Ok(p);
@@ -157,14 +200,19 @@ pub fn find_game_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     if Path::new("Bin64/GGDedicatedServer.exe").is_file() {
         return Ok(std::env::current_dir().unwrap());
     }
+    if let Some(p) = saved_root() {
+        return Ok(p);
+    }
     let mut dir = std::env::current_exe().map_err(|e| e.to_string())?;
     for _ in 0..4 {
         dir.pop();
-        if dir.join("Bin64").join("GGDedicatedServer.exe").is_file() {
+        if is_game_root(&dir) {
             return Ok(dir);
         }
     }
-    Err("could not find the game folder (Bin64/GGDedicatedServer.exe); pass --root".into())
+    Err("could not find the game folder (Bin64/GGDedicatedServer.exe).\n       \
+          Run: ggxnet root \"C:\\path\\to\\GasGuzzlersExtreme\""
+        .into())
 }
 
 pub fn config_path(root: &Path) -> PathBuf {
