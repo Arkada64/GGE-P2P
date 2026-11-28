@@ -10,8 +10,6 @@ years), no IP addresses to type.
 > This is a community project against a 2013 game, built by reading its binaries. It
 > works — people have played races through it — but it is **not** a product:
 >
-> * Two accounts on two machines are needed to test the last hop, and that has been done
->   only intermittently. Expect rough edges and report them.
 > * Steam can change how it hands a joining client its server address at any time.
 >   When that happens nothing connects until this repo catches up.
 > * The controller shim is **highly experimental** — see [Controllers](#controllers-highly-experimental).
