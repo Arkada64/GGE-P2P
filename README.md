@@ -139,13 +139,22 @@ multiplayer.
 3. Start GasGuzzlers and pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**. The tunnel
    only runs while GasGuzzlers is open — that is what keeps Steam's Play button usable on
    the host's own machine, since holding the app id makes Steam report the game as
-   already running. The invite goes live with the game; close it, the server or the
-   launcher and the tool closes the tunnel and withdraws the invite.
+   already running. The invite goes live with the game; close the game and the tool
+   closes the tunnel and withdraws the invite.
+
+The launcher closes itself after **Start** with `Failed to initialize ArxControl. Error
+code: 4.` That message is the launcher's own phone-remote feature giving up, not the
+server: it has already handed the server to Windows and finished. The tool stays, because
+the server outlives it — closing the tool's window (or Ctrl-C) now stops that server too,
+and `ggxnet.exe stop` clears out anything an earlier run left behind, which otherwise
+holds port 3555 and makes the next launch fail to bind. Launching while a server is
+already up attaches to it instead of starting a second one.
 
 If someone joining does not own Full Metal Frenzy or Zombie content, the server has to run
 without it: with the server stopped, set `DoNotUseFMFDLC` / `DoNotUseFMZDLC` to `1` in
-`%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml`. The launcher
-has no switch for those two, and this tool no longer writes that file.
+`%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer*.xml` (the launcher
+numbers its files, so it is the newest one; `ggxnet vars` prints which). The launcher has
+no switch for those two, and this tool no longer writes that file.
 
 ## Joining
 
@@ -220,6 +229,7 @@ Known limits, stated plainly:
 ggxnet                                                  no arguments: the menu
 ggxnet root    [DIR] [--ask]                            remember/print/ask the game folder
 ggxnet launch                                           the game's launcher + tunnel
+ggxnet stop                                             stop server/launcher left running
 ggxnet verify                                           prove everything testable alone
 ggxnet host    [--server-port 3555]                     host-side tunnel
 ggxnet join    --peer <steamid64> [--local-port 3555]   join-side tunnel

@@ -2,6 +2,7 @@
 //!
 //!   ggxnet                                    no arguments: the double-click menu
 //!   ggxnet launch                             open the server's own launcher and host
+//!   ggxnet stop                               stop a server/launcher left running
 //!   ggxnet host   [--steam|--loopback] [--server-port 3555] [--announce ip:port]
 //!   ggxnet reach  [--server-port 3555]        can the internet dial this machine?
 //!   ggxnet presence [--set ip:port | --clear] what the Steam Join Game button dials
