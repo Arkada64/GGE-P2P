@@ -159,15 +159,6 @@ Known limits, stated plainly:
   that declare signed (`0..-1`) axes.
 * Anti-cheat, other games and non-XInput APIs are unaffected: it is a per-game file.
 
-## Server rules
-
-* **Why a save sometimes looked ignored** — the dedicated server writes its config back
-  when it exits, so a save now stops any running server (even one the panel did not
-  start), waits for the port, writes, and restarts it.
-* **Team play versus free for all** is not in any file: the server's variable list has no
-  such entry, it is session state that only the in-game vote changes. Vote once per
-  session.
-
 ## What has been verified
 
 * `ggxnet verify`: the in-memory relay, **two separate processes over real UDP sockets**
