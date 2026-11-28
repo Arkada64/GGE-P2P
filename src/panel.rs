@@ -30,14 +30,6 @@ struct Arm {
     stop: Arc<AtomicBool>,
 }
 
-fn peers_path(root: &Path) -> PathBuf {
-    root.join("GGXNet").join("players.txt")
-}
-
-fn peers(root: &Path) -> String {
-    std::fs::read_to_string(peers_path(root)).unwrap_or_default().replace('\r', "")
-}
-
 pub fn serve(root: PathBuf, port: u16) -> Result<(), String> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?;
@@ -118,10 +110,6 @@ fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
     if method == "POST" {
         let form = parse_form(&body);
         let then = form.get("then").cloned().unwrap_or_default();
-        if let Some(p) = form.get("Peers") {
-            let _ = std::fs::create_dir_all(app.root.join("GGXNet"));
-            let _ = std::fs::write(peers_path(&app.root), p);
-        }
         let mut updates = BTreeMap::new();
         for f in all_fields() {
             match f.kind {
@@ -525,14 +513,6 @@ fn start_tunnel(app: &App, announce: Option<&str>) -> String {
     if let Some(addr) = announce {
         cmd.arg("--announce").arg(addr);
     }
-    let ids: Vec<String> = peers(&app.root)
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
-        .collect();
-    if !ids.is_empty() {
-        cmd.arg("--allow").arg(ids.join(","));
-    }
     if let Some(f) = out {
         let f2 = f.try_clone().ok();
         cmd.stdout(Stdio::from(f));
@@ -681,10 +661,6 @@ fn render(app: &App, note: &str) -> String {
     };
 
     let mut groups_html = String::new();
-    groups_html.push_str(&format!(
-        "<section class=\"card\"><h2>Players allowed in</h2><p class=\"blurb\">SteamID64 of each friend, comma separated. The tunnel pre-authorises these sessions.</p><div class=\"row\"><div class=\"lbl\"><label for=\"Peers\">Friend SteamIDs</label><small>Leave blank to only allow whoever sends you a packet first.</small></div><div class=\"ctl\"><input type=\"text\" name=\"Peers\" value=\"{}\"></div></div></section>",
-        esc(&peers(&app.root))
-    ));
     for g in GROUPS {
         let mut rows = String::new();
         for f in g.fields {

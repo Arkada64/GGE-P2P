@@ -403,9 +403,6 @@ fn cmd_verify(root: &std::path::Path) -> Result<(), String> {
 fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
     let port = server_port(root, args);
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let allow: Vec<u64> = flag(args, "--allow")
-        .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
-        .unwrap_or_default();
     let link = build_link(root, args)?;
     if let Some(public) = flag(args, "--announce") {
         let root = root.to_path_buf();
@@ -413,11 +410,8 @@ fn run_host(root: &std::path::Path, args: &[String]) -> Result<(), String> {
     }
     println!("[host] forwarding peer traffic to the game server on {addr}");
     println!("[host] share your SteamID64 {} with friends", link.local_id());
-    if !allow.is_empty() {
-        println!("[host] pre-authorised {} peer(s)", allow.len());
-    }
     let stop = Arc::new(AtomicBool::new(false));
-    tunnel::run_host(link, addr, allow, stop).map_err(|e| format!("host tunnel: {e}"))
+    tunnel::run_host(link, addr, stop).map_err(|e| format!("host tunnel: {e}"))
 }
 
 /// Steam's `connect` presence is the *command line* a friend's game is handed, not a

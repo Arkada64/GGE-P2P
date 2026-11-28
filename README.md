@@ -1,40 +1,67 @@
 # GGXNet
 
-Steam-native multiplayer for **GasGuzzlers Extreme** (app id 243800). No port
-forwarding, no master server (the original one has been dead for years), no IP
-addresses to type, and no console windows.
+Steam multiplayer for **GasGuzzlers Extreme** (app id 243800): a dedicated server with a
+settings panel, and friends joining by clicking **Join Game** in Steam — no port
+forwarding, no master server (the original one has been dead for years), no IP addresses
+to type.
 
-How this was worked out, with the evidence for each claim, is in
-[ARCHITECTURE.md](ARCHITECTURE.md). What a joining player needs is in
-[JOINING.md](JOINING.md).
+> ## Experimental
+>
+> This is a community project against a 2013 game, built by reading its binaries. It
+> works — people have played races through it — but it is **not** a product:
+>
+> * Two accounts on two machines are needed to test the last hop, and that has been done
+>   only intermittently. Expect rough edges and report them.
+> * Steam can change how it hands a joining client its server address at any time.
+>   When that happens nothing connects until this repo catches up.
+> * The controller shim is **highly experimental** — see [Controllers](#controllers-highly-experimental).
+> * Nothing here is supported by Gamepires or Valve.
+>
+> The honest list of what has and has not been proven is at the bottom of this file.
+
+## How it works, and what "modded" means here
+
+Nothing in the game's networking is replaced. `Net.dll` is the original ENet-over-UDP
+implementation, the executables are untouched, and the game still talks to a normal
+dedicated server. Three existing mechanisms are combined instead:
+
+1. **The dedicated server that ships with the game.** `GGDedicatedServer.exe` is the real
+   thing, started with its real config
+   (`%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml`). Every
+   rule in the panel is one variable of that file — no game data is patched, so a server
+   started by this tool is byte-for-byte a stock server.
+2. **The Steam `connect` value.** A host's Steam presence string is what a friend's Steam
+   client hands to the game when they press **Join Game**. The game's own hosting code
+   builds `+connect %u:%u` (a packed IPv4 and a port), its code path for that string runs
+   `sscanf` and dials the address — so that is exactly what this tool publishes, with an
+   address that reaches the host. This is why a joining player needs nothing installed.
+3. **A loopback tunnel.** The game always talks to `127.0.0.1`; a small relay moves those
+   UDP datagrams over Steam P2P (including Valve's relay network for pairs behind
+   symmetric NAT) to the host's server, giving each peer its own socket so ENet's
+   per-client sessions stay separate. Where no port can be opened at all — CGNAT, or a
+   router that refuses UPnP — the joiner's resident agent carrying the same **Join Game**
+   click over P2P is the fallback.
+
+"Modded" therefore means: a settings editor for the stock server, a correct presence
+string, and a relay. The evidence for each claim, with addresses and offsets, is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+The only optional change to game files is `Bin64\xinput9_1_0.dll`, installed deliberately
+with `ggxnet pad --install` and removed with `ggxnet pad --remove`. It is not needed for
+multiplayer.
 
 ## What it does
 
-* **No port forwarding.** The game's UDP traffic is carried over Steam P2P, including
-  Valve's relay network for pairs behind symmetric NAT. Both ends sit on
-  `127.0.0.1`, which is the only address anyone ever types.
-* **One-button hosting.** *Go live* saves your rules, starts `GGDedicatedServer.exe`
-  and starts the tunnel — both without console windows.
+* **One-button hosting.** *Go live* saves your rules, starts the dedicated server, opens
+  the port if it can, and publishes the invite — all without console windows.
+* **Joining needs no setup.** Click **Join Game**; the game opens connected whether it
+  was closed or already running.
 * **A UI for server-only rules.** Laps, mode, win conditions, bots, votes, rubber
   banding, admin list, DLC content and the rest of the `Network` VarSet, with typed
-  controls instead of hand-editing XML. Your settings persist between runs.
-* **Joining needs nothing installed.** *Go live* asks your router for a UDP port
-  mapping, confirms it from the outside with STUN, and publishes the resulting public
-  address as your Steam `connect` command line — `+connect <packed-ip>:<port>`, the
-  exact string the game's own hosting code builds (`+connect %u:%u`). A friend clicks
-  **Join Game** and their untouched game dials you directly, whether it was closed
-  (Steam launches it with that command line) or already open (the game's own join
-  handler parses the same string).
-* **Agent fallback for double NAT.** Where no port can be opened (CGNAT, or a router
-  that refuses UPnP) the resident agent still carries the same **Join Game** click
-  over Steam P2P, with nothing to type.
-
-Nothing in the game install is modified except, only if you ask for it, the optional
-controller shim described below. The rules live in the file the engine really
-reads — `%USERPROFILE%\Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml` —
-and the first save leaves a `.xml.orig` backup. `Bin64\GGDedicatedServer.xml` is only the
-shipped template and is left alone. The tool does not have to live inside the game
-folder.
+  controls instead of hand-editing XML. Saves leave a `.xml.orig` backup, and setting
+  changes survive a restart.
+* **No port forwarding.** Hosting falls back to the resident agent when the router will
+  not cooperate.
 
 ## Requirements
 
@@ -42,18 +69,46 @@ folder.
 * The game installed. Run `ggxnet root "C:\path\to\GasGuzzlersExtreme"` once, or let
   `Host a game.cmd` ask for it on first run — it is remembered next to the exe.
 * Rust only if you want to rebuild. A prebuilt `ggxnet.exe` is included.
-* Any DLC content the server uses must be owned by **every** player, not just the host.
+* Any DLC content the server uses must be owned by **every** player, not just the host
+  (the two panel switches host vanilla content instead).
 
-## Controllers
+## Hosting
 
-The engine imports exactly one controller API — `xinput9_1_0.dll` — so a newer pad that
-Windows presents as a plain HID gamepad (DualSense, DualShock, Switch Pro, 8BitDo and
-most third-party "Xbox" pads) never reaches the game at all, and the ones that do reach
-it can arrive with the wrong mapping. `ggxnet pad --install` puts a replacement
-`Bin64\xinput9_1_0.dll` next to the game. Every call is forwarded to the real XInput
-first, so a pad that already worked keeps working, and any HID gamepad is additionally
-decoded by its own HID usages into a proper XInput pad — sticks, triggers, d-pad and
-buttons, no per-model table.
+1. Run **`Host a game.cmd`**. The settings page opens at `http://127.0.0.1:8099/`.
+2. Set your rules, and switch off **Full Metal Frenzy / Zombie content** if anyone
+   joining does not own those DLCs. The switches map onto the server's own
+   `DoNotUseFMFDLC` / `DoNotUseFMZDLC` variables.
+3. Press **Go live**. The panel opens the port and shows the address it published, or
+   says why it could not. Then start the game: **Multiplayer → CONNECT TO IP →
+   `127.0.0.1`**. The invite goes live when the game appears and is withdrawn when you
+   close it, so Steam's Play button keeps working in between.
+
+## Joining
+
+If the host's panel shows a public address under **Friends join with**, do nothing: click
+**Join Game** next to their name in Steam and the game opens connected.
+
+Only when the host's panel says it could not open a port do you need the agent:
+**`Install Agent.cmd`** once, a per-user autostart entry, no admin rights. It binds
+`127.0.0.1:3555` and idles, asking Steam who is hosting only when the game sends its first
+packet. **CONNECT TO IP → `127.0.0.1`** works identically if the Steam button is missing.
+
+`Join a game.cmd` is the no-install option: keep its window open and press Enter. The
+joiner's side is described in [JOINING.md](JOINING.md).
+
+## Controllers (highly experimental)
+
+**Optional, and the least proven part of the project.** Turn it on with
+`ggxnet pad --install`; it is not required for multiplayer and multiplayer works without
+it. If your pad already behaves, leave this off.
+
+The engine imports exactly one controller API — `xinput9_1_0.dll` — so a modern pad that
+Windows presents as a plain HID gamepad (DualSense, DualShock, Switch Pro, 8BitDo and most
+third-party "Xbox" pads) never reaches the game, and older pads can arrive with the wrong
+mapping. The shim sits at `Bin64\xinput9_1_0.dll`, forwards every call to the real XInput
+first, and additionally decodes any HID gamepad's own HID usages into a proper XInput pad
+(sticks, triggers, d-pad, buttons) with no per-model table. It takes XInput slot 0 by
+default because Steam Input's virtual pad occupies 0 and 1 and this game does not read it.
 
 ```
 ggxnet pad              what Windows has, and whether the shim is installed
@@ -63,69 +118,45 @@ ggxnet pad --install    copy the shim in and write Bin64\pad.ini
 ggxnet pad --remove     take it out again
 ```
 
-`Bin64\pad.ini` holds the only things pads disagree about: which XInput slot the virtual
-pad answers on (`index=0` by default — Steam Input's virtual pad occupies 0 and 1 and
-this game does not read it, `auto` takes the first free slot instead), the deadzone, Y
-inversion, and `trigger_mode` for a pad whose single spare axis is one trigger or both.
-`log=1` writes what the game is fed to `Bin64\pad.log`, which is the quickest way to
-report a pad that still misbehaves. Stick neutral and the signed/unsigned axis range
-are taken from the pad's own reports, so nothing has to be configured for that.
+Known limits, stated plainly:
 
-Nothing in the game's code is patched: it calls the same four XInput functions and never
-knows the difference.
+* A pad that works natively can still be mapped slightly differently by this decoder.
+  `ggxnet pad --remove` puts the stock DLL back at any time.
+* `Bin64\pad.ini` is the escape hatch: XInput slot (`index`), deadzone, Y inversion,
+  `trigger_mode` for pads with one combined trigger axis, and `log=1` to write what the
+  game is fed to `Bin64\pad.log`.
+* Axis ranges and stick neutral come from the pad's own reports, including descriptors
+  that declare signed (`0..-1`) axes.
+* Anti-cheat, other games and non-XInput APIs are unaffected: it is a per-game file.
 
-## Hosting
+## Server rules
 
-1. Run **`Host a game.cmd`**. The settings page opens at `http://127.0.0.1:8099/`.
-2. Set your rules. Optional: fill **Players allowed in**, and switch off **Full Metal
-   Frenzy / Zombie content** if anyone joining does not own those DLCs. The switches
-   map straight onto the server's own `DoNotUseFMFDLC` / `DoNotUseFMZDLC` variables.
-3. Press **Go live**. The panel opens the port and shows the address it published, or
-   says why it could not. Then start the game: **Multiplayer → CONNECT TO IP →
-   `127.0.0.1`**. The invite goes live when the game appears and is withdrawn when you
-   close it, so Steam's Play button keeps working in between.
+* **Why a save sometimes looked ignored** — the dedicated server writes its config back
+  when it exits, so a save now stops any running server (even one the panel did not
+  start), waits for the port, writes, and restarts it.
+* **Team play versus free for all** is not in any file: the server's variable list has no
+  such entry, it is session state that only the in-game vote changes. Vote once per
+  session.
 
-## Joining
+## What has been verified
 
-If the host's panel shows a public address under **Friends join with**, do nothing:
-click **Join Game** next to their name in Steam and the game opens connected. The
-host's router forwards the traffic; there is no agent, no kit and no address to type.
+* `ggxnet verify`: the in-memory relay, **two separate processes over real UDP sockets**
+  with two simulated clients, and Steam init + P2P send — all pass.
+* The real game connecting to the server the panel starts, reaching the lobby.
+* **Players joining each other's games through this tool, in races.**
+* The game publishes its own Steam lobby: a host sees *Invite to Game*, a second account
+  sees *Join Game*.
+* Panel launch, config save/restart, and the invite string parse (`+connect` packed
+  address, proven in the binaries).
+* The controller shim loading, forwarding real XInput pads, and serving a HID pad on the
+  slot the game reads.
 
-Only when the host's panel says it could not open a port — their ISP puts them behind
-a NAT they do not control — do you need the agent: **`Install Agent.cmd`** once, a
-per-user autostart entry, no admin rights. After that, **Join Game** works the same way.
+## What has not been verified
 
-The agent binds `127.0.0.1:3555` and idles. It only asks Steam who is hosting when the
-game actually sends its first packet, so no host has to be configured in advance.
-**CONNECT TO IP → `127.0.0.1`** works identically if the Steam button is missing.
-
-`Join a game.cmd` is the no-install option: keep its window open and press Enter.
-`ggxnet join --peer <steamid64>` is for a public session where you are not Steam
-friends.
-
-## Settings that look like they did not stick
-
-The dedicated server keeps its rules in memory and writes them back to
-`Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml` when it exits. So saving
-while a server is running used to mean the next time that server quit it overwrote the
-save with its old rules - which is exactly what "the panel did not keep my settings"
-looks like. A save now stops the server first (including one the panel did not start),
-waits for the port to be released, writes the file, and starts the server again, telling
-you if it failed to come back.
-
-One thing no file can set: **team play versus free for all**. The dedicated server's own
-variable list has no team/game-type entry - it is session state that only the in-game
-vote changes - so pick it with a vote once after the server comes up.
-
-## Where the game is
-
-```
-ggxnet root                       # print the remembered folder
-ggxnet root "C:\...\GasGuzzlersExtreme"
-```
-
-Only `panel`, `host`, `vars` and `verify` need the install at all. The agent, `join`,
-`friends` and the autostart installer run from any folder.
+* Every router, ISP and NAT combination. Double-NAT hosts may still need the fallback.
+* Steam's behaviour across client updates, and whether app 243800 keeps P2P enabled.
+* The controller shim across pad models: verified with one pad, decoded generically for
+  the rest.
 
 ## Commands
 
@@ -133,12 +164,13 @@ Only `panel`, `host`, `vars` and `verify` need the install at all. The agent, `j
 ggxnet root    [DIR]                                    remember/print the game folder
 ggxnet panel   [--root DIR] [--port 8099] [--no-open]   settings panel
 ggxnet verify                                           prove everything testable alone
-ggxnet host    [--allow id,id] [--server-port 3555]     host-side tunnel
+ggxnet host    [--server-port 3555]                     host-side tunnel
 ggxnet join    --peer <steamid64> [--local-port 3555]   join-side tunnel
 ggxnet join    --auto [--local-port 3555]               join the friend who is in game
 ggxnet agent   [--local-port 3555]                      resident joiner: waits, then joins
 ggxnet agent   --install | --uninstall                  start with Windows, or stop that
 ggxnet friends                                          who on your list is in game
+ggxnet pad     [--install|--remove|--watch|--verbose]   optional controller shim
 ggxnet host --transport udp --bind 127.0.0.1:3558 --server-port 3555
 ggxnet join --transport udp --connect 127.0.0.1:3558 --local-port 3555
 ggxnet selftest                                         relay engine only
@@ -147,96 +179,19 @@ ggxnet vars                                             list editable server rul
 ggxnet steamidle | steampoll                            SDK stability diagnostics
 ```
 
-## Packaging a kit for someone else
+`--transport udp` is the manual fallback: run the host side anywhere with a reachable UDP
+port and point joins at it.
 
-`pack-joiner.cmd` builds `dist/GGE-P2P-Joiner.zip`: the exe, `Join a game.cmd`,
-`Install Agent.cmd`, `Uninstall Agent.cmd`, [JOINING.md](JOINING.md) as `README.md`,
-and `native/steam_api64.dll`. Send that zip to whoever is joining.
-
-## Testing without a second person
-
-`ggxnet verify` runs three stages and prints PASS/SKIP for each: the in-memory relay,
-the full tunnel across **two separate ggxnet processes over real UDP sockets**, and
-Steam init + P2P send.
-
-Beyond that, you can drive the real game locally:
-
-**1. Game loop with no tunnel at all.** Press **Go live**, launch the game,
-**Multiplayer → CONNECT TO IP → `127.0.0.1`**. Landing in the lobby proves the settings
-the panel wrote, the server launch and the game's connect path. The single most useful
-check.
-
-**2. The whole tunnel with the real game, still on one PC.** Put the server on a spare
-port so the join side can own 3555:
+## Repository layout
 
 ```
-# 1. set DedicatedServerPort = 3556 in the panel, press Go live
-# 2. host side, forwarding to that server
-ggxnet host --transport udp --bind 127.0.0.1:3558 --server-port 3556
-# 3. join side, listening on the port the game expects
-ggxnet join --transport udp --connect 127.0.0.1:3558 --local-port 3555
-# 4. in game: CONNECT TO IP -> 127.0.0.1
+src/            the tool (no external crates; cargo build --release --offline)
+src/lib.rs      the controller shim, built as xinput9_1_0.dll
+src/hidpad.rs   HID gamepad decoding for the shim
+native/         place Valve's steam_api64.dll here (not committed - see native/README.md)
+tools/          analysis and maintenance scripts (PE dumper, panel driver, repo metadata)
+*.cmd           host/join/agent launchers, and pack-joiner.cmd to build the joiner kit
 ```
-
-That exercises real ENet traffic through both tunnel processes and the game's netcode.
-The only piece it skips is Valve's transport.
-
-**3. What genuinely needs a second Steam identity.** P2P is addressed by SteamID, so one
-account cannot talk to itself. A spare laptop, a VM, or one friend for five minutes.
-
-If app 243800 turns out to have P2P disabled on Valve's side, `--transport udp` is the
-fallback: run the host side anywhere with a reachable UDP port and point joins at it.
-
-## The bundled Steam library
-
-`native/steam_api64.dll` is Valve's current redistributable (`SteamNetworking006`,
-obtained via the `Facepunch.Steamworks.Library` NuGet package). The tool prefers it over
-the game's 2013 DLL, which faults when polled repeatedly in a long-lived process.
-
-It is **not committed to this repository** — it is not ours to publish. Without it the
-tool falls back to the `Bin64/steam_api64.dll` the game ships; that works for short
-runs, but the resident agent can exit on the legacy path, so the joiner kit bundles it.
-See [native/README.md](native/README.md).
-
-`ggxnet` reports which one it loaded: `flat (modern SDK)` or `vtable (2013 SDK)`.
-
-## Before you start the server yourself
-
-`Bin64/steam_appid.txt` must exist when `GGDedicatedServer.exe` is not launched by
-Steam. Without it the server's Steam context never initialises — no DLC check, no
-per-client auth — and it shuts itself down after a couple of minutes, which players
-experience as being kicked. The panel writes the file for you; a manual launch needs
-it too.
-
-## What has been verified
-
-* `ggxnet verify` — in-memory relay, **two separate processes over real UDP sockets**
-  with two simulated clients, and Steam init + P2P send. All three pass.
-* `ggxnet selftest` — two isolated client streams plus a 1905-byte datagram relayed
-  through the full host/join tunnel pair.
-* Steam init on app 243800 with both DLLs, with a P2P send accepted.
-* The real game connecting to the server the panel starts, reaching the lobby.
-* **The game publishes its own Steam lobby**: a host shows *Invite to Game*, and a
-  second person sees *Join Game* next to their name — confirmed with two accounts.
-* Friend discovery: 99 friends enumerated with correct names and SteamIDs, and
-  cross-app detection (`GetFriendGamePlayed`) reporting which game each is in.
-* The panel: one-button launch brings up the server on 3555 plus the tunnel; both are
-  spawned without console windows; page renders and saves with the `.xml.orig` backup.
-* Root-free operation from outside the install: `root`, `agent --install/--uninstall`,
-  `panel` and `verify` all work from an unrelated folder.
-
-## What has not been verified
-
-* **A completed two-machine join.** The lobby and the *Join Game* button are real, but
-  whether Steam hands the joining client an address our agent can intercept — or the
-  host's LAN address — is unproven. That decides whether the last piece is a redirect
-  or nothing at all.
-* Whether app 243800 has P2P enabled on Valve's side. The game imports
-  `SteamNetworking`, which strongly suggests it does.
-* The game talking *through the tunnel* rather than straight to a local server. The
-  transport below the game is verified; the game-over-tunnel hop is not.
-* The game's own version check (`MULTIPLAYER_WRONG_VERSION`) still needs identical
-  builds.
 
 ## Rebuilding
 
@@ -244,12 +199,18 @@ it too.
 cd GGXNet
 cargo build --release --offline
 copy target\release\ggxnet.exe ggxnet.exe
+copy target\release\xinput9_1_0.dll xinput9_1_0.dll
 ```
 
-No external crates, so it builds without network access. Then `pack-joiner.cmd` to
-rebuild the joiner kit.
+No external crates, so it builds without network access. `pack-joiner.cmd` rebuilds the
+joiner kit in `dist/`.
 
-`tools/pe_inspect.py` and `tools/dump_syms.py` are the PE/export dumpers used for the
-analysis in ARCHITECTURE.md; `tools/probe_friends.py` is the ctypes probe that settled
-the `CSteamID` return convention; `tools/set_repo_meta.py` sets this repo's description
-and topics.
+`native/steam_api64.dll` is Valve's current redistributable (`SteamNetworking006`); the
+tool prefers it over the game's 2013 DLL, which faults when polled repeatedly in a
+long-lived process. It is **not committed** — it is not ours to publish. Without it the
+tool falls back to the `Bin64/steam_api64.dll` the game ships. `ggxnet` reports which one
+it loaded: `flat (modern SDK)` or `vtable (2013 SDK)`.
+
+`Bin64/steam_appid.txt` must exist when `GGDedicatedServer.exe` is not launched by Steam:
+without it the server's Steam context never initialises and it shuts itself down after a
+couple of minutes. The panel writes that file for you.

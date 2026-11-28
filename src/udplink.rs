@@ -86,10 +86,6 @@ impl Link for UdpLink {
         }
     }
 
-    fn name(&self) -> &'static str {
-        "udp"
-    }
-
     fn local_id(&self) -> PeerId {
         self.sock.local_addr().ok().map(|a| id_for(&a)).unwrap_or(0)
     }

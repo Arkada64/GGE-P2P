@@ -83,19 +83,14 @@ closing it drops your connection.
 |---|---|
 | `could not find the game folder` | The folder is not inside your game install, or you moved it away from `Bin64`. Move it back, or run from a command prompt with `ggxnet.exe join --peer <id> --root "C:\path\to\GasGuzzlersExtreme"`. |
 | `Steam init failed` / `not logged on` | Steam is not running, or it is running as a different Windows user. Start Steam, sign in, try again. |
-| `DLC required` in game | The host is using DLC content you do not own. Ask them to enable **Block Full Metal Frenzy** / **Block Full Metal Zombie** in their panel. |
+| `DLC required` in game | The host is using DLC content you do not own. Ask them to switch off **Full Metal Frenzy content** / **Full Metal Zombie content** in their panel. |
 | Kicked immediately, or `WRONG_VERSION` | Your game build differs from the host's. Verify files in Steam, or match their beta branch setting. |
 | `no Steam friend is hosting` | Enter was pressed but nobody on your friends list is in the game. Get the host's SteamID64 and paste it instead, or have them start the tunnel first. |
 | `several friends are in game` | More than one is hosting. Rerun and paste the SteamID64 of the one you want. |
 | Tunnel starts, game cannot connect | Check the host has their tunnel running too, and that the SteamID64 is the right one. |
 
-## If the host asks you for your SteamID
+## If you are joining someone who is not on your friends list
 
-Run this in the same folder to print it:
-
-```
-ggxnet.exe steamid
-```
-
-The host may add it to **Players allowed in** so your connection is accepted without
-waiting for a manual approval.
+A public session has no Steam **Join Game** button to click, so the host has to tell you
+their SteamID64. Run `ggxnet.exe join --peer <their id>` and keep it open; everything
+else works the same. The host can print their own with `ggxnet.exe steamid`.

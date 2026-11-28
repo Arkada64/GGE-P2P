@@ -5,7 +5,6 @@ ggxnet.exe
 
 # Runtime artefacts
 steam_appid.txt
-players.txt
 tunnel.log
 root.txt
 *.xml.orig

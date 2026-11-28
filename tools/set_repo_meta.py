@@ -14,8 +14,8 @@ import urllib.request
 
 REPO = "Arkada64/GGXNET"
 DESCRIPTION = (
-    "GasGuzzlers Extreme multiplayer without port forwarding: Steam P2P transport, "
-    "dedicated-server rules in a local panel, and one-click joins through Steam."
+    "Experimental GasGuzzlers Extreme multiplayer: stock dedicated server, Steam P2P "
+    "transport, one-click joins, and an optional XInput shim for modern controllers."
 )
 TOPICS = [
     "gasguzzlers-extreme",
@@ -24,6 +24,9 @@ TOPICS = [
     "dedicated-server",
     "multiplayer",
     "reverse-engineering",
+    "xinput",
+    "controller-support",
+    "experimental",
     "rust",
     "windows",
 ]

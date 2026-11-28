@@ -21,11 +21,8 @@ pub trait Link: Send + Sync {
     fn send(&self, peer: PeerId, data: &[u8]) -> io::Result<()>;
     /// Non-blocking poll; `None` when nothing is queued.
     fn poll(&self) -> Option<(PeerId, Vec<u8>)>;
-    fn name(&self) -> &'static str;
     fn local_id(&self) -> PeerId;
     fn pump(&self) {}
-    /// Pre-authorise a peer's session. No-op for links that need no handshake.
-    fn accept(&self, _peer: PeerId) {}
 }
 
 // ---------------------------------------------------------------- loopback
@@ -71,10 +68,6 @@ impl Link for Loopback {
         }
     }
 
-    fn name(&self) -> &'static str {
-        "loopback"
-    }
-
     fn local_id(&self) -> PeerId {
         self.me
     }
@@ -101,16 +94,8 @@ impl Link for SteamLink {
         self.steam.poll()
     }
 
-    fn name(&self) -> &'static str {
-        "steam"
-    }
-
     fn local_id(&self) -> PeerId {
         self.steam.steam_id()
-    }
-
-    fn accept(&self, peer: PeerId) {
-        self.steam.accept(peer);
     }
 
     fn pump(&self) {
@@ -132,25 +117,11 @@ impl Link for SteamLink {
 ///
 /// Steam callbacks are pumped from this loop rather than a helper thread: the old
 /// SDK's `RunCallbacks` faults when driven off the thread that ran `SteamAPI_Init`.
-pub fn run_host(
-    link: Arc<dyn Link>,
-    server: SocketAddr,
-    allow: Vec<PeerId>,
-    stop: Arc<AtomicBool>,
-) -> io::Result<()> {
+pub fn run_host(link: Arc<dyn Link>, server: SocketAddr, stop: Arc<AtomicBool>) -> io::Result<()> {
     let peers: Arc<Mutex<HashMap<PeerId, Arc<UdpSocket>>>> = Arc::new(Mutex::new(HashMap::new()));
-    let mut tick: u32 = 0;
 
     while !stop.load(Ordering::Relaxed) {
         link.pump();
-        // Re-assert allowed sessions a few times a second so a peer that starts
-        // after us still gets accepted without relying on Steam's callback pump.
-        if tick % 50 == 0 {
-            for p in &allow {
-                link.accept(*p);
-            }
-        }
-        tick = tick.wrapping_add(1);
         let Some((peer, data)) = link.poll() else {
             thread::sleep(Duration::from_millis(2));
             continue;
@@ -226,7 +197,7 @@ pub fn selftest() -> Result<String, String> {
         let st = stop.clone();
         let link: Arc<dyn Link> = host_link.clone();
         thread::spawn(move || {
-            let _ = run_host(link, server_addr, Vec::new(), st);
+            let _ = run_host(link, server_addr, st);
         });
     }
 
