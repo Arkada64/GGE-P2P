@@ -19,31 +19,59 @@ years), no IP addresses to type.
 
 ## Installation
 
-There is nothing to install. `ggxnet.exe` in this repository is the whole tool, it needs
-no runtime and no Rust, and it does not have to live inside the game folder.
+There is nothing to install, nothing to run as administrator, and nothing for a joining
+player to set up. `ggxnet.exe` in this repository is the whole tool: no runtime, no Rust,
+and it does not have to live inside the game folder.
 
-1. **Download.** Use **Code → Download ZIP** on this page, or
+1. **Download.** Use **Code → Download ZIP** on this page (or the release zip), or
    `git clone https://github.com/Arkada64/GGXNET.git`, and unpack it wherever you keep
-   tools.
-2. **Double-click `ggxnet.exe`.** A short menu appears: host a game, join a friend's, set
-   up the joiner agent, or tell it where the game is installed.
-3. **Host: pick 1.** The first run asks for your game folder
-   (`...\steamapps\common\GasGuzzlersExtreme`, the one containing `Bin64`) and remembers it
-   in `root.txt`, so it never asks again — it offers the folder it found, so Enter is
-   enough. Change it later with `ggxnet.exe root --ask`. The game's own **Dedicated Server
-   Launcher** then opens: set your rules there, press **Start**, and leave the tool's
-   window open. Start GasGuzzlers and pick **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
-4. **Invite.** Leave the game open: the invite is published while GasGuzzlers is running
-   and withdrawn when you close it, so Steam's Play button keeps working in between.
-5. **Friends** pick **2) Join a friend's game** in their own copy, or click **Join Game**
-   next to your name in Steam once they have the agent. What they need, and what to do if
-   it does not connect, is in [JOINING.md](JOINING.md) — send them that file, or the
-   `GGE-P2P-Joiner.zip` that `ggxnet.exe pack` builds.
+   tools. The host needs this; a friend usually needs nothing — see
+   [what friends need](#what-friends-need-to-download-usually-nothing).
+2. **Double-click `ggxnet.exe`.** The menu is the whole interface: **1** host a game,
+   **2** join a friend's, **3** joiner agent (fallback only), **4** where the game is
+   installed, **5** stop a server left running, **q** quit. Every item is also a command,
+   for shortcuts and scripts: `ggxnet.exe launch`, `join --auto`, `agent --install`,
+   `root --ask`, `stop`.
+3. **Host: pick 1.** It finds the game through Steam's own library list — extra library
+   folders and other drives included — and the very first run shows the folder it found,
+   so Enter keeps it. That answer is saved in `root.txt` next to the exe and is never
+   asked again; change it later with **4** or `ggxnet.exe root --ask`. Only when Steam
+   cannot say where the game is does it ask you to paste the folder that contains
+   `Bin64`. The game's own **Dedicated Server Launcher** then opens: set your rules there,
+   press **Start**, and leave the tool's window open. Start GasGuzzlers and pick
+   **Multiplayer → CONNECT TO IP → `127.0.0.1`**.
+4. **Invite.** Leave the game open: the address Steam hands to a friend's **Join Game** is
+   published while GasGuzzlers is running and withdrawn when you close it, so Steam's Play
+   button keeps working in between. The launcher closing itself right after **Start** — it
+   prints `Failed to initialize ArxControl. Error code: 4.` — is normal: the server it
+   started keeps running and the tool carries it.
+5. **Stopping.** Closing the tool's window, or Ctrl-C in it, takes the server it started
+   down with it. If an earlier run left one behind (the symptom is port 3555 already in
+   use, or a launch that connects nothing), **5** or `ggxnet.exe stop` clears it. Launching
+   while a server is already up attaches to that one instead of starting a second.
+6. **Updating.** Replace the files with the new download but keep `root.txt` — that is
+   where your game folder is remembered.
 
 Windows SmartScreen warns about an unsigned executable the first time; **More info → Run
 anyway**. A window started by double-clicking waits for Enter before it closes, so an error
-cannot vanish before you have read it. To update, replace the files with the new download
-but keep `root.txt` — that is where your game folder is remembered.
+cannot vanish before you have read it.
+
+### What friends need to download (usually nothing)
+
+| Who | What they download |
+| --- | --- |
+| Host | this repository, `ggxnet.exe` is the whole thing |
+| Friend, normal case | **nothing** — Steam and the game, then **Join Game** |
+| Friend, only when the host's port cannot be opened | `GGE-P2P-Joiner.zip` (built by `ggxnet.exe pack`) or this repository |
+
+The joiner agent is a fallback, not a step. Without it, a friend just clicks **Join Game**:
+this tool opens the host's port through the router itself (UPnP / NAT-PMP) and checks from
+the internet whether that worked before it prints an invite address. Only when it reports
+that no address is reachable — CGNAT, a router that refuses UPnP, a locked-down network —
+does the joining side need the kit: run `ggxnet.exe`, pick **3) Joiner only** once, and
+from then on their **Join Game** clicks travel over Steam's relay instead. That, and what to
+do when nothing connects, is in [JOINING.md](JOINING.md), which is also what the kit
+contains.
 
 ### When Defender calls it a trojan
 
@@ -57,9 +85,11 @@ into another process, or touch anything outside the game's own config and `Bin64
 Check what you have, then unblock it:
 
 1. `certutil -hashfile ggxnet.exe SHA256` prints
-   `1b2b2ee5c1432cd8004285f5f4372de07ebef2d94d7f68d172918f2269410d6a` for the build
-   committed with this README. A different hash means a different build, not necessarily
-   a bad one — rebuild from source if you want certainty.
+   `1ffc8bd2987f7423835e02e2e0766eee1ca36c0a90e21997c7f791b0eaff53a4` for the build
+   committed with this README; the build reported to Microsoft as a false positive was
+   `1b2b2ee5c1432cd8004285f5f4372de07ebef2d94d7f68d172918f2269410d6a`. A different hash
+   means a different build, not necessarily a bad one — rebuild from source if you want
+   certainty.
 2. Windows Security → **Virus & threat protection** → **Protection history** → the
 detection → **Actions → Restore** (and *Allow on device*).
 3. **Manage settings → Exclusions → Add → Folder** and pick the folder holding
