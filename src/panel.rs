@@ -139,22 +139,22 @@ fn handle(app: Arc<App>, mut s: TcpStream) -> std::io::Result<()> {
                 }
             }
         }
-        // A running server rewrites its config file when it shuts down, so it is stopped
-        // first and started again after the write. Otherwise a save while hosting is lost.
-        let was_running = server_alive(&app);
-        if was_running {
-            if let Some(mut c) = app.server.lock().unwrap().take() {
-                let _ = c.kill();
-            }
-        }
+        // The dedicated server holds its rules in memory and writes them back to this
+        // file when it exits, so it has to be stopped before the file changes. That
+        // includes a server this panel did not spawn: it would otherwise keep running
+        // with the old rules and overwrite the save the next time it quit, which looks
+        // exactly like settings that will not stick.
+        let port = server_port(&app);
+        let was_running = stop_servers(&app);
         let msg = match netcfg::save_config(&app.root, &updates) {
-            Ok(_) if was_running => "Saved; the server restarted with the new settings.".to_string(),
+            Ok(_) if was_running => {
+                wait_port_free(port, 8000);
+                let started = start_server(&app);
+                format!("Saved and restarted. {started}")
+            }
             Ok(_) => "Saved.".to_string(),
             Err(e) => e,
         };
-        if was_running {
-            let _ = start_server(&app);
-        }
         match then.as_str() {
             "server" => {
                 let m = start_server(&app);
@@ -328,9 +328,69 @@ fn start_server(app: &App) -> String {
     match Command::new(&exe).current_dir(&bin).creation_flags(0x0800_0000).spawn() {
         Ok(c) => {
             *guard = Some(c);
-            "Dedicated server started.".into()
+            drop(guard);
+            // A server that dies on startup (usually the port is still held by the one
+            // just stopped) must not be reported as a successful restart.
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            let died = {
+                let mut g = app.server.lock().unwrap();
+                match g.as_mut() {
+                    Some(c) => c.try_wait().ok().flatten().is_some(),
+                    None => true,
+                }
+            };
+            if died {
+                format!("The server exited straight away; see {}", netcfg::server_log_label())
+            } else {
+                "Dedicated server started.".into()
+            }
         }
         Err(e) => format!("Could not start server: {e}"),
+    }
+}
+
+/// Stop the server whether or not this panel started it, and wait until the process is
+/// really gone. Returns whether anything was running.
+fn stop_servers(app: &App) -> bool {
+    let mut was_running = false;
+    if let Some(mut c) = app.server.lock().unwrap().take() {
+        let _ = c.kill();
+        wait_child_exit(&mut c, 5000);
+        was_running = true;
+    }
+    if find_process("GGDedicatedServer.exe").is_some() {
+        was_running = true;
+        for _ in 0..120 {
+            kill_stray_server();
+            if find_process("GGDedicatedServer.exe").is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    was_running
+}
+
+fn wait_child_exit(c: &mut Child, ms: u64) {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < until {
+        if c.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
+/// Windows refuses the UDP port until the old socket is released, so the restart is
+/// held back until it binds - otherwise the new server dies on startup and the panel
+/// silently keeps nothing running.
+fn wait_port_free(port: u16, ms: u64) {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < until {
+        if std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
@@ -363,14 +423,6 @@ fn supervise(app: Arc<App>, stop: Arc<AtomicBool>) {
             clear_presence();
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
-    }
-}
-
-fn server_alive(app: &App) -> bool {
-    let mut g = app.server.lock().unwrap();
-    match g.as_mut() {
-        Some(c) => c.try_wait().ok().flatten().is_none(),
-        None => false,
     }
 }
 
@@ -650,7 +702,8 @@ fn render(app: &App, note: &str) -> String {
         vote_rows.push_str(&render_field(f, &vars));
     }
     groups_html.push_str(&format!(
-        "<section class=\"card\"><h2>Player votes</h2><p class=\"blurb\">Which changes players may put to a vote.</p>{}</section>",
+        "<section class=\"card\"><h2>Player votes</h2><p class=\"blurb\">Which changes players may put to a vote. {}</p>{}</section>",
+        esc(netcfg::GAME_TYPE_NOTE),
         vote_rows
     ));
 

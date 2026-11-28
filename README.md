@@ -103,6 +103,20 @@ game actually sends its first packet, so no host has to be configured in advance
 `ggxnet join --peer <steamid64>` is for a public session where you are not Steam
 friends.
 
+## Settings that look like they did not stick
+
+The dedicated server keeps its rules in memory and writes them back to
+`Documents\Gamepires\GasGuzzlersExtreme\GGDedicatedServer.xml` when it exits. So saving
+while a server is running used to mean the next time that server quit it overwrote the
+save with its old rules - which is exactly what "the panel did not keep my settings"
+looks like. A save now stops the server first (including one the panel did not start),
+waits for the port to be released, writes the file, and starts the server again, telling
+you if it failed to come back.
+
+One thing no file can set: **team play versus free for all**. The dedicated server's own
+variable list has no team/game-type entry - it is session state that only the in-game
+vote changes - so pick it with a vote once after the server comes up.
+
 ## Where the game is
 
 ```
