@@ -1,4 +1,4 @@
-# GGXNet
+# GGE-P2P
 
 Steam multiplayer for **GasGuzzlers Extreme** (app id 243800): the game's own dedicated
 server, configured in the game's own launcher, with friends joining by clicking **Join
